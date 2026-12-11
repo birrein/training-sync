@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from dataclasses import dataclass
@@ -11,6 +12,8 @@ from typing import Any
 LOG_PATH = "/nutrition-service/food/logs"
 MEALS_PATH = "/nutrition-service/meals"
 SEARCH_PATH = "/nutrition-service/food/search"
+FOOD_HISTORY_DAYS = 14
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -61,7 +64,7 @@ def log_foods(
     apply: bool = False,
 ) -> NutritionLogResult:
     """Preview or add foods once and verify each result with Garmin read-back."""
-    date.fromisoformat(meal_date)
+    requested_date = date.fromisoformat(meal_date)
     parsed_time = time.fromisoformat(meal_time)
     normalized_time = parsed_time.strftime("%H:%M:%S")
     if not requests:
@@ -84,19 +87,29 @@ def log_foods(
     prior_snapshot = _food_snapshot(prior_foods)
     saved_foods = before["loggedFoodsWithServingSizes"]
 
+    recent_foods: list[dict[str, Any]] | None = None
     resolved: list[dict[str, Any]] = []
     for request in requests:
-        saved_matches = [item for item in saved_foods
-                         if _norm(item.get("foodMetaData", {}).get("foodName")) == _norm(request.name)]
-        selected_saved = [item for item in saved_matches
-                          if request.food_id is None
-                          or str(item.get("foodMetaData", {}).get("foodId")) == request.food_id]
-        choices = [(food, serving) for food in selected_saved
-                   for serving in food.get("nutritionContents", [])
-                   if request.unit is None or _unit_factor(request.unit, serving.get("servingUnit")) is not None]
-        if saved_matches and not choices and (request.food_id is None or selected_saved):
-            return _result("conflict", meal_date, normalized_time,
-                           f"Existing Garmin food {request.name!r} has no compatible serving.")
+        account_matches = _matching_foods(saved_foods, request.name, request.food_id)
+        identities = {_food_identity(food) for food in account_matches}
+        if len(identities) > 1:
+            return _result("conflict", meal_date, normalized_time, _ambiguous_food(request, account_matches))
+        identity = next(iter(identities), None)
+        choices = _compatible_servings(account_matches, request.unit)
+        from_history = False
+        if not choices:
+            if recent_foods is None:
+                recent_foods = _recent_foods(client, requested_date)
+            history_matches = [food for food in _matching_foods(recent_foods, request.name, request.food_id, identity)
+                               if food["foodMetaData"].get("foodId")]
+            if identity is None:
+                identities = {_food_identity(food) for food in history_matches}
+                if len(identities) > 1:
+                    return _result("conflict", meal_date, normalized_time, _ambiguous_food(request, history_matches))
+                identity = next(iter(identities), None)
+            account_matches.extend(history_matches)
+            choices = _compatible_servings(history_matches, request.unit, from_history=True)
+            from_history = bool(choices)
         if not choices:
             try:
                 found = client.connectapi(
@@ -107,19 +120,20 @@ def log_foods(
             except Exception as exc:  # noqa: BLE001
                 return _result("failed", meal_date, normalized_time,
                                f"Garmin food search failed ({type(exc).__name__}).")
-            candidates = [item for item in (found or {}).get("results", [])
-                          if _norm(item.get("foodMetaData", {}).get("foodName")) == _norm(request.name)]
-            candidate_ids = _food_ids(candidates)
-            if request.food_id is not None:
-                candidates = [item for item in candidates
-                              if str(item.get("foodMetaData", {}).get("foodId")) == request.food_id]
-            choices = [(food, serving) for food in candidates
-                       for serving in food.get("nutritionContents", [])
-                       if request.unit is None or _unit_factor(request.unit, serving.get("servingUnit")) is not None]
+            catalog = (found or {}).get("results", [])
+            candidates = _matching_foods(catalog, request.name, request.food_id, identity)
+            choices = _compatible_servings(candidates, request.unit)
             if not choices:
+                if identity is not None:
+                    units = sorted({unit for _, serving in _compatible_servings([*account_matches, *candidates], None)
+                                    if (unit := serving.get("servingUnit"))})
+                    return _result("conflict", meal_date, normalized_time,
+                                   f"Garmin food {request.name!r} (ID {identity[0]!r}) has no compatible serving. "
+                                   f"Available units for that food: {', '.join(units) or 'none'}. "
+                                   "No other food was selected.")
+                candidate_ids = _food_ids(_matching_foods(catalog, request.name))
                 suggestions = sorted({item.get("foodMetaData", {}).get("foodName", "")
-                                      for item in (found or {}).get("results", [])
-                                      if item.get("foodMetaData", {}).get("foodName")})
+                                      for item in catalog if item.get("foodMetaData", {}).get("foodName")})
                 return _result("conflict", meal_date, normalized_time,
                                (f"Food ID {request.food_id!r} did not resolve to a compatible "
                                 f"{request.name!r} serving. Available IDs: {', '.join(candidate_ids) or 'none'}."
@@ -127,10 +141,13 @@ def log_foods(
                                 f"No exact food and serving match for {request.name!r}. "
                                 f"Catalog candidates: {', '.join(suggestions[:8]) or 'none'}."))
         if len(choices) != 1:
+            ids = _food_ids(food for food, _ in choices)
+            serving_ids = sorted({str(serving['servingId']) for _, serving in choices if serving.get('servingId')})
+            guidance = (f"Select one with @FOOD_ID: {', '.join(ids)}." if len(ids) > 1 else
+                        f"A food ID does not select a serving. Serving IDs: {', '.join(serving_ids) or 'none'}.")
             return _result("conflict", meal_date, normalized_time,
-                           (f"Expected one exact food and compatible serving for {request.name!r}; "
-                            f"found {len(choices)}. Select one with @FOOD_ID: "
-                            f"{', '.join(_food_ids(food for food, _ in choices)) or 'none'}."))
+                           f"Expected one exact food and compatible serving for {request.name!r}; "
+                           f"found {len(choices)}. {guidance}")
         food, serving = choices[0]
         meta = food.get("foodMetaData") or {}
         try:
@@ -146,7 +163,8 @@ def log_foods(
         factor = _unit_factor(request.unit, serving.get("servingUnit")) if request.unit else None
         serving_qty = request.quantity if factor is None else request.quantity * factor / serving_units
         resolved.append({"request": request, "meta": meta, "serving": serving,
-                         "serving_qty": serving_qty})
+                         "serving_qty": serving_qty, "from_history": from_history,
+                         "show_food_id": identity is not None or request.food_id is not None})
 
     keys = [(item["meta"]["foodId"], item["serving"]["servingId"], item["serving_qty"])
             for item in resolved]
@@ -228,6 +246,76 @@ def log_foods(
         tuple(verified_entries), totals,
         "Verified by Garmin read-back" + (f" after {write_error}" if write_error else ""),
     )
+
+
+def _recent_foods(client: Any, requested_date: date) -> list[dict[str, Any]]:
+    """Read a bounded serving history, newest first, without touching prior logs."""
+    foods: list[dict[str, Any]] = []
+    day_number = requested_date.toordinal()
+    for ordinal in range(day_number - 1, max(0, day_number - FOOD_HISTORY_DAYS - 1), -1):
+        previous_day = date.fromordinal(ordinal).isoformat()
+        try:
+            response = client.connectapi(f"{LOG_PATH}/{previous_day}")
+        except Exception as exc:  # noqa: BLE001
+            # History is supplementary. The requested day still must validate.
+            _LOGGER.debug("Skipping unavailable Garmin food history (%s)", type(exc).__name__)
+            continue
+        saved = response.get("loggedFoodsWithServingSizes") if isinstance(response, dict) else None
+        if isinstance(saved, list):
+            foods.extend(food for food in saved if isinstance(food, dict))
+    return foods
+
+
+def _food_identity(food: dict[str, Any]) -> tuple[str, ...]:
+    meta = food["foodMetaData"]
+    return tuple(str(meta.get(key, "")) for key in ("foodId", "source", "regionCode", "languageCode"))
+
+
+def _matching_foods(
+    foods: list[dict[str, Any]], name: str, food_id: str | None = None, identity: tuple[str, ...] | None = None
+) -> list[dict[str, Any]]:
+    """Resolve identity independently of the unit used in any serving record."""
+    matches = []
+    normalized_name = _norm(name)
+    for food in foods:
+        meta = food.get("foodMetaData") if isinstance(food, dict) else None
+        if not isinstance(meta, dict) or not isinstance(food.get("nutritionContents"), list):
+            continue
+        food_name = meta.get("foodName")
+        if not isinstance(food_name, str) or _norm(food_name) != normalized_name:
+            continue
+        key = _food_identity(food)
+        if (food_id is None or key[0] == food_id) and (identity is None or key == identity):
+            matches.append(food)
+    return matches
+
+
+def _compatible_servings(
+    foods: list[dict[str, Any]], requested_unit: str | None, *, from_history: bool = False
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    choices = []
+    seen: set[tuple[str, ...]] = set()
+    for food in foods:
+        for serving in food["nutritionContents"]:
+            unit = serving.get("servingUnit") if isinstance(serving, dict) else None
+            if not isinstance(unit, str) or (requested_unit is not None and _unit_factor(requested_unit, unit) is None):
+                continue
+            if from_history:
+                if not (serving_id := serving.get("servingId")):
+                    continue
+                key = (*_food_identity(food), str(serving_id))
+                if key in seen:
+                    continue
+                seen.add(key)
+            choices.append((food, serving))
+    return choices
+
+
+def _ambiguous_food(request: FoodRequest, foods: list[dict[str, Any]]) -> str:
+    ids = _food_ids(foods)
+    guidance = (f"Select one with @FOOD_ID: {', '.join(ids)}." if len(ids) > 1 else
+                "A food ID does not distinguish these records; check the Garmin food source and locale.")
+    return f"Found multiple exact Garmin foods for {request.name!r}. {guidance}"
 
 
 def _meal_for_time(meals: list[dict[str, Any]], requested: time) -> dict[str, Any] | None:
@@ -379,8 +467,14 @@ def _public_entry(item: dict[str, Any]) -> dict[str, Any]:
     entry = {"name": item["meta"]["foodName"], "quantity": quantity,
              "unit": request.unit or serving["servingUnit"],
              "serving_qty": item["serving_qty"]}
-    if request.food_id is not None:
+    if item["show_food_id"]:
         entry["food_id"] = str(item["meta"]["foodId"])
+    if item["from_history"]:
+        entry["from_history"] = True
+    for nutrient in ("protein", "carbs"):
+        per_serving = serving.get(nutrient)
+        if isinstance(per_serving, (int, float)) and math.isfinite(per_serving) and per_serving >= 0:
+            entry[nutrient] = round(per_serving * item["serving_qty"], 3)
     return entry
 
 

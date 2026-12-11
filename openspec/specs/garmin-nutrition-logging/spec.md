@@ -7,7 +7,7 @@ Let users explicitly record selected foods in Garmin Connect using their existin
 ## Requirements
 
 ### Requirement: Resolve foods and servings before logging
-The system SHALL prefer an exact food and compatible serving already present in the account's Garmin daily serving list, then search Garmin's catalog when no exact saved food is available. It MUST reject missing, ambiguous, invalid, or non-positive quantities without mutating Garmin.
+The system SHALL identify an exact account food from the target day, then the 14 preceding days. It SHALL seek a compatible serving for that same food in the target day, history, then catalog, never substituting another food. If no account food matches, it SHALL search the catalog for an exact food and serving. It SHALL deduplicate repeated historical servings and MUST reject missing, ambiguous, invalid, or non-positive quantities without writing to Garmin.
 
 #### Scenario: Exact food and serving match
 - **WHEN** a requested food and quantity match one catalog food and serving
@@ -16,6 +16,18 @@ The system SHALL prefer an exact food and compatible serving already present in 
 #### Scenario: Prefer existing account food
 - **WHEN** the daily serving list contains one exact food with a compatible serving while catalog search contains multiple same-name foods
 - **THEN** the system uses the existing account food and serving
+
+#### Scenario: Prefer an exact food from prior days
+- **WHEN** the target day's list identifies one exact food but only in a different unit, and a compatible serving of the same food occurs in the preceding 14 days
+- **THEN** the system previews that serving without consulting the catalog or substituting another food
+
+#### Scenario: Find a compatible serving in the catalog without changing foods
+- **WHEN** one exact account food is identified but no account serving uses a compatible unit
+- **THEN** the system uses a compatible catalog serving of the same food if available; otherwise it reports that food's available units and sends no write
+
+#### Scenario: Distinct history matches
+- **WHEN** multiple distinct exact historical foods or compatible servings remain in the selected tier
+- **THEN** the system reports the ambiguity instead of choosing the most recent one, and does not suggest that a food ID can select a serving
 
 #### Scenario: Ambiguous or missing match
 - **WHEN** a requested food has no compatible match or more than one equally exact match

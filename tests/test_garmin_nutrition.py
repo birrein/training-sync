@@ -10,6 +10,7 @@ class FakeClient:
         self.meals = meals
         self.log = log
         self.search = search
+        self.history = {}
         self.calls = []
         self.put_calls = []
         self.client = self
@@ -19,7 +20,10 @@ class FakeClient:
         if path.startswith("/nutrition-service/meals/"):
             return self.meals
         if path.startswith("/nutrition-service/food/logs/"):
-            return self.log
+            day = path.rsplit("/", 1)[-1]
+            if day == "2026-09-30":
+                return self.log
+            return {"mealDetails": [], "loggedFoodsWithServingSizes": self.history.get(day, [])}
         if path == "/nutrition-service/food/search":
             return self.search
         raise AssertionError(path)
@@ -27,10 +31,14 @@ class FakeClient:
     def put(self, domain, path, **kwargs):
         self.put_calls.append((domain, path, kwargs))
         for item in kwargs["json"]["foodLogItems"]:
-            food = next(x for x in self.search["results"]
-                        if x["foodMetaData"]["foodId"] == item["foodId"])
-            content = next(x for x in food["nutritionContents"]
-                           if x["servingId"] == item["servingId"])
+            available = [*self.log["loggedFoodsWithServingSizes"], *self.search["results"],
+                         *(food for foods in self.history.values() for food in foods)]
+            food, content = next(
+                (food, serving) for food in available
+                if all(food["foodMetaData"][key] == item[key]
+                       for key in ("foodId", "source", "regionCode", "languageCode"))
+                for serving in food["nutritionContents"] if serving["servingId"] == item["servingId"]
+            )
             self.log["mealDetails"][0]["loggedFoods"].append({
                 "logId": f"new-{item['foodId']}", "mealId": item["mealId"],
                 "mealTime": item["mealTime"], "servingQty": item["servingQty"],
@@ -314,3 +322,131 @@ def test_shared_meal_boundary_is_rejected_as_ambiguous():
 
     assert result.state == "conflict"
     assert client.put_calls == []
+
+
+def test_food_log_prefers_recent_personal_foods_and_reads_each_day_once():
+    client = _client()
+    coffee = _food("Vending blend - powder", "personal-coffee", "g100", "G", 100)
+    coffee["foodMetaData"]["source"] = "GARMIN"
+    beans = _food("Porotos Negros", "my-beans", "b200", "g", 200)
+    client.history = {"2026-09-29": [beans, coffee], "2026-09-26": [coffee]}
+
+    result = log_foods(client, "2026-09-30", "17:50", [
+        FoodRequest("Vending blend - powder", 30, "g"),
+        FoodRequest("Porotos Negros", 100, "g"),
+    ])
+
+    assert result.state == "preview"
+    assert [(e["food_id"], e["serving_qty"]) for e in result.entries] == [
+        ("personal-coffee", 0.3), ("my-beans", 0.5),
+    ]
+    assert result.entries[0]["protein"] == 1.8
+    assert result.entries[0]["carbs"] == 4.98
+    paths = [path for path, _ in client.calls if "/food/logs/" in path]
+    assert len(paths) == len(set(paths)) == 15
+    assert not any(path.endswith("/search") for path, _ in client.calls)
+    assert client.put_calls == []
+
+
+def test_recent_ambiguity_stops_write_and_can_be_resolved_with_explicit_id():
+    client = _client()
+    a = _food("Porotos Negros", "old-beans", "g100", "g", 100)
+    b = _food("Porotos Negros", "new-beans", "g200", "g", 200)
+    client.history = {"2026-09-29": [a], "2026-09-23": [b]}
+
+    conflict = log_foods(client, "2026-09-30", "17:50", [
+        FoodRequest("Porotos Negros", 100, "g"),
+    ], apply=True)
+    selected = log_foods(client, "2026-09-30", "17:50", [
+        FoodRequest("Porotos Negros", 100, "g", "new-beans"),
+    ])
+
+    assert conflict.state == "conflict"
+    assert "old-beans" in conflict.message and "new-beans" in conflict.message
+    assert client.put_calls == []
+    assert selected.state == "preview"
+    assert selected.entries[0]["serving_qty"] == 0.5
+
+
+def test_target_day_volume_keeps_food_id_and_verifies_history_only_grams():
+    client = _client()
+    client.log["loggedFoodsWithServingSizes"] = [_food("Porotos Negros", "personal", "cup", "cup", 1)]
+    client.history = {
+        "2026-09-29": [_food("Porotos Negros", "other", "other-g", "g", 100)],
+        "2026-09-16": [_food("Porotos Negros", "personal", "personal-g", "g", 200)],
+    }
+    request = FoodRequest("Porotos Negros", 100, "g")
+
+    preview = log_foods(client, "2026-09-30", "17:50", [request])
+    assert preview.state == "preview"
+    assert preview.entries[0]["food_id"] == "personal"
+    assert preview.entries[0]["serving_qty"] == 0.5
+    assert client.put_calls == []
+
+    result = log_foods(client, "2026-09-30", "17:50", [request], apply=True)
+    assert result.state == "verified"
+    assert result.message == "Verified by Garmin read-back"
+    assert [(entry["quantity"], entry["unit"], entry["serving_qty"]) for entry in result.entries] == [(100, "g", 0.5)]
+    assert len(client.put_calls) == 1
+    item, = client.put_calls[0][2]["json"]["foodLogItems"]
+    assert (item["foodId"], item["servingId"], item["servingQty"]) == ("personal", "personal-g", 0.5)
+    assert client.calls[-1][0].endswith("/food/logs/2026-09-30")
+    assert not any(path.endswith("/search") for path, _ in client.calls)
+
+
+def test_recent_volume_finds_catalog_grams_for_the_same_food_only():
+    client = _client()
+    client.history = {"2026-09-29": [_food("Porotos Negros", "personal", "cup", "cup", 1)]}
+    client.search["results"].append(_food("Porotos Negros", "personal", "personal-g", "g", 200))
+
+    result = log_foods(client, "2026-09-30", "17:50", [FoodRequest("Porotos Negros", 100, "g")])
+
+    assert result.state == "preview"
+    assert result.entries[0]["food_id"] == "personal"
+    assert result.entries[0]["serving_qty"] == 0.5
+    assert any(path.endswith("/search") for path, _ in client.calls)
+    assert client.put_calls == []
+
+
+def test_missing_compatible_serving_does_not_replace_personal_food():
+    client = _client()
+    client.history = {
+        "2026-09-29": [_food("Porotos Negros", "personal", "cup", "cup", 1)],
+        "2026-09-15": [_food("Porotos Negros", "personal", "old-g", "g", 200)],
+    }
+    before = repr(client.log)
+
+    result = log_foods(client, "2026-09-30", "17:50", [FoodRequest("Porotos Negros", 100, "g")], apply=True)
+
+    assert result.state == "conflict"
+    assert result.entries == ()
+    assert result.message == ("Garmin food 'Porotos Negros' (ID 'personal') has no compatible serving. "
+                              "Available units for that food: cup. No other food was selected.")
+    assert client.put_calls == []
+    assert repr(client.log) == before
+    assert not any(path.endswith("/2026-09-15") for path, _ in client.calls)
+
+    alternate = log_foods(client, "2026-09-30", "17:50", [parse_food_item("Porotos Negros@personal=0.6 cup")])
+    assert alternate.state == "preview"
+    assert (alternate.entries[0]["food_id"], alternate.entries[0]["quantity"], alternate.entries[0]["unit"]) == (
+        "personal", 0.6, "cup",
+    )
+    assert client.put_calls == []
+
+
+def test_same_food_id_conflict_does_not_claim_id_selects_a_serving():
+    client = _client()
+    client.history = {
+        "2026-09-29": [_food("Porotos Negros", "personal", "g100", "g", 100)],
+        "2026-09-28": [_food("Porotos Negros", "personal", "g200", "g", 200)],
+    }
+    before = repr(client.log)
+
+    result = log_foods(client, "2026-09-30", "17:50", [FoodRequest("Porotos Negros", 100, "g", "personal")], apply=True)
+
+    assert result.state == "conflict"
+    assert result.entries == ()
+    assert result.message == ("Expected one exact food and compatible serving for 'Porotos Negros'; "
+                              "found 2. A food ID does not select a serving. Serving IDs: g100, g200.")
+    assert client.put_calls == []
+    assert repr(client.log) == before
