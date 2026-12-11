@@ -234,10 +234,10 @@ training-sync garmin food-log 2026-09-30 17:50 \
   --item "Huevo Duro=2 grande" --yes
 ```
 
-The command uses existing Garmin Nutrition foods, rejects ambiguous matches and duplicates, and confirms saved entries by reading the day back. If Garmin's response or read-back is uncertain, it does not retry automatically. Time is interpreted in the Garmin account's local timezone.
+The command looks for the food in the day's log, then the preceding 14 days of Garmin history. Once found, it searches for a compatible serving of the same food, including in the catalog. It rejects ambiguous matches and duplicates, and confirms saved entries by reading the day back. If Garmin's response or read-back is uncertain, it does not retry automatically. Time is interpreted in the Garmin account's local timezone. See [Garmin Nutrition](docs/garmin-nutrition.md) for portion estimates and macro verification.
 
-When Garmin returns multiple exact catalog matches, the conflict message lists
-their food IDs. Select one by appending its ID to the item name:
+When Garmin returns multiple exact foods with different IDs, select one by
+appending its ID to the item name. This does not select a serving:
 
 ```bash
 training-sync garmin food-log 2026-09-30 17:50 \

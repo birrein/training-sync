@@ -61,3 +61,8 @@ Graphify is disabled in this workspace. Do not run its CLI, query or update its 
 - Exercise-level RIR supplied after a workout applies only to the last series
   unless the user explicitly provides per-series values. Do not infer effort
   for previous series or count physical left/right records as extra series.
+
+## Garmin Nutrition
+
+- Before resolving, previewing, or logging foods, follow
+  [the Garmin Nutrition procedure](docs/garmin-nutrition.md).
