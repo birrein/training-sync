@@ -188,12 +188,11 @@ Before prescribing a load, repetition target, or set count for an exercise:
    relevant `daily`. For Bilbo bench progression, read
    [Método Bilbo - Press banca](/Users/birrein/Library/CloudStorage/GoogleDrive-birrein%40gmail.com/Mi%20unidad/Obsidian/brn-vault/300%20Resources/M%C3%A9todo%20Bilbo%20-%20Press%20banca.md), including `Regla de
    progresión`, `Próxima sesión`, and the latest register row.
-   For pull-ups or lat pulldowns, consult [Progresión de dominadas y jalón al pecho](/Users/birrein/Library/CloudStorage/GoogleDrive-birrein%40gmail.com/Mi%20unidad/Obsidian/brn-vault/300%20Resources/Progresi%C3%B3n%20de%20dominadas%20y%20jal%C3%B3n%20al%20pecho.md)
-   before planning or reviewing either exercise. Use the tracker for the current
-   block, the next pulldown progression, and when to retest pull-ups. Check the
-   latest completed reps, load, and reported final-set RIR before making a
-   recommendation. Compare the retest with the baseline under comparable
-   conditions.
+   For pull-ups or lat pulldowns, follow the normal double-progression rules
+   in the profile note (`3 × 6–10` pull-ups and `2 × 8–12` lat pulldowns at
+   `RIR 1–2`). The completed nov–dic 2026 preparatory block is archived at
+   [Progresión de dominadas y jalón al pecho](/Users/birrein/Library/CloudStorage/GoogleDrive-birrein%40gmail.com/Mi%20unidad/Obsidian/brn-vault/400%20Archive/Progresi%C3%B3n%20de%20dominadas%20y%20jal%C3%B3n%20al%20pecho.md)
+   for historical reference only.
 4. Reconcile the tracker with the latest completed exposure and any later user
    correction. Treat an older planned target in a `daily` as stale when the
    tracker incorporates later technique, velocity, RIR, or completion evidence.
