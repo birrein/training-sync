@@ -320,6 +320,34 @@ def test_preview_line_offset_uses_selected_section_when_earlier_fence_matches(tm
     assert daily.read_bytes() == original
 
 
+def test_preview_keeps_grouped_legacy_rpe_row_scoped_without_writing(tmp_path):
+    vault = tmp_path / "vault"
+    daily = vault / "daily/2026/01-January/2026-01-01-Thursday.md"
+    daily.parent.mkdir(parents=True)
+    content = """# Synthetic
+
+## 🏃 Training
+```text
+2026-01-01
+
+#Synthetic Lift
+20kg x 5, 5 @8.5 rpe
+```
+"""
+    daily.write_text(content, encoding="utf-8")
+    original = daily.read_bytes()
+
+    loaded = load_weightxreps_day_from_vault(vault, "2026-01-01")
+    line = loaded.exercises[0].sets[0]
+    assert line.reps == (5, 5)
+    assert line.effort is None and line.row_effort.value == 8.5
+    with pytest.raises(ValueError, match="single final set"):
+        preview_weightxreps_day_from_vault(
+            vault, "2026-01-01", exercise_ids={"Synthetic Lift": 10}
+        )
+    assert daily.read_bytes() == original
+
+
 def test_preview_weightxreps_day_requires_exercise_resolution_before_new_exercise(tmp_path):
     vault = tmp_path / "vault"
     daily = vault / "daily/2026/06-June/2026-06-19-Friday.md"

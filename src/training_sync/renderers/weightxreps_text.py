@@ -14,7 +14,6 @@ from training_sync.domain.training import (
 
 DISTANCE_UNIT_KILOMETERS = "km"
 _DURATION_PREFIX = "@ Duration: "
-_COMMENT_PREFIX = "~comment~"
 _COMMENT_FIELD = "~c~"
 _DISTANCE_PATTERN = re.compile(r"^(?P<distance>\d+(?:\.\d+)?)\s*(?P<unit>km)$")
 
@@ -64,32 +63,47 @@ def validate_strength_round_trip(day: ParsedTrainingDay) -> None:
         )
 
 
+def _terminal_suffix(set_line: ParsedSetLine) -> str:
+    effort = set_line.effort or set_line.row_effort
+    if effort is not None and effort.metric == "rpe":
+        suffix = f" @{effort.value:g} rpe"
+    elif set_line.effort is not None and set_line.effort.kind == "lower_bound":
+        suffix = f" @{set_line.effort.value:g}+ rir"
+    elif set_line.effort is not None:
+        suffix = f" @{set_line.effort.value:g} rir"
+    else:
+        suffix = ""
+    if set_line.role == "warmup":
+        suffix += " @warmup"
+    return suffix
+
+
+def _comment_needs_encoding(set_line: ParsedSetLine, weight: str, reps: str) -> bool:
+    if not set_line.comment:
+        return False
+    raw_line = f"{weight} x {reps} {set_line.comment}{_terminal_suffix(set_line)}"
+    try:
+        parsed = _parse_set_line(raw_line)
+    except ValueError:
+        return True
+    return (
+        parsed.comment != set_line.comment
+        or parsed.effort != set_line.effort
+        or parsed.row_effort != set_line.row_effort
+        or parsed.role != set_line.role
+    )
+
+
 def _render_strength_set_line(set_line: ParsedSetLine) -> str:
     weight = "BW" if set_line.uses_bodyweight else f"{set_line.weight_kg:g}kg"
     reps = ", ".join(str(rep) for rep in set_line.reps)
     comment = set_line.comment
-    encoded_comment = bool(
-        comment
-        and (
-            re.search(r"@(?:[ \t]*[0-9]+(?:\.[0-9]+)?(?:\+)?[ \t]+(?:rir|rpe)|[ \t]*warmup)\s*$", comment, re.IGNORECASE)
-            or re.search(r"@[0-9]+,[0-9]+[ \t]+rir\s*$", comment, re.IGNORECASE)
-            or comment.startswith(_COMMENT_PREFIX)
-        )
-    )
-    if encoded_comment:
+    if _comment_needs_encoding(set_line, weight, reps):
         encoded = base64.urlsafe_b64encode(comment.encode("utf-8")).decode("ascii").rstrip("=")
         suffix = _COMMENT_FIELD + encoded
     else:
         suffix = f" {comment}" if comment else ""
-    stored_effort = set_line.effort or set_line.row_effort
-    if stored_effort is not None and stored_effort.metric == "rpe":
-        suffix += f" @{stored_effort.value:g} rpe"
-    elif set_line.effort is not None and set_line.effort.kind == "lower_bound":
-        suffix += f" @{set_line.effort.value:g}+ rir"
-    elif set_line.effort is not None:
-        suffix += f" @{set_line.effort.value:g} rir"
-    if set_line.role == "warmup":
-        suffix += " @warmup"
+    suffix += _terminal_suffix(set_line)
     return f"{weight} x {reps}{suffix}"
 
 

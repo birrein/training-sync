@@ -236,7 +236,7 @@ def test_legacy_rpe_dataclass_replace_updates_or_clears_without_clobbering_rir()
     ("comment", "effort", "role"),
     [
         ("slash \\\\ unicode café @, marker @8.5 rpe", None, None),
-        ("@4,0 rir", SetEffort("rir", "exact", 0), None),
+        ("@4,0 rir", None, None),
         ("~comment~A", None, "warmup"),
         ("target @8.5 rpe", None, None),
         ("target @8.5 rpe", SetEffort("rir", "lower_bound", 4), None),
@@ -248,7 +248,10 @@ def test_structurally_quoted_comment_collision_set_round_trips(comment, effort, 
     )
     day = ParsedTrainingDay("2026-01-01", None, [ParsedExercise("Synthetic Lift", [line])])
     rendered = render_strength_text(day)
-    assert "5~c~" in rendered
+    if comment.startswith("~comment~"):
+        assert "5~c~" not in rendered
+    else:
+        assert "5~c~" in rendered
     assert parse_weightxreps_text(rendered) == day
 
 
@@ -279,6 +282,8 @@ def test_terminal_looking_decimal_rpe_comment_and_comment_with_effort_round_trip
 
 
 def test_legacy_rpe_constructor_rejects_canonical_conflicts_but_replace_updates():
+    positional = ParsedSetLine(20, (5,), False, 0, None, None, None, None, 8.5)
+    assert positional.effort == SetEffort("rpe", "exact", 8.5)
     rir = ParsedSetLine(weight_kg=20, reps=(5,), effort=SetEffort("rir", "exact", 2))
     with pytest.raises(ValueError, match="either legacy rpe or canonical effort"):
         ParsedSetLine(20, (5,), False, 0, None, None, None, None, 9, effort=rir.effort)
@@ -297,3 +302,63 @@ def test_grouped_row_rpe_cannot_become_set_effort_when_reps_are_narrowed():
     with pytest.raises(ValueError, match="row-scoped RPE"):
         replace(grouped, reps=(5,))
     assert replace(grouped, reps=(5, 6)).row_effort == grouped.row_effort
+
+
+def test_canonical_replace_clears_or_updates_without_implicit_legacy_override():
+    canonical = ParsedSetLine(
+        weight_kg=20, reps=(5,), effort=SetEffort("rpe", "exact", 8.5)
+    )
+    assert replace(canonical).effort == canonical.effort
+    assert replace(canonical, effort=SetEffort("rir", "exact", 2)).effort.metric == "rir"
+    assert replace(canonical, effort=None).effort is None
+    assert replace(canonical, rpe=9).effort.value == 9
+
+
+def test_explicit_none_legacy_rpe_conflicts_with_explicit_canonical_effort():
+    with pytest.raises(ValueError, match="either legacy rpe or canonical effort"):
+        ParsedSetLine(
+            weight_kg=20,
+            reps=(5,),
+            effort=SetEffort("rir", "exact", 2),
+            rpe=None,
+        )
+
+
+def test_explicitly_clearing_grouped_row_scope_allows_reps_to_narrow():
+    grouped = ParsedSetLine(weight_kg=20, reps=(5, 5), rpe=8.5)
+    narrowed = replace(grouped, row_effort=None, reps=(5,))
+    assert narrowed.reps == (5,)
+    assert narrowed.effort is None and narrowed.row_effort is None
+
+
+@pytest.mark.parametrize(
+    ("comment", "effort", "role"),
+    [
+        ("target @8.5rpe", None, None),
+        ("target @8.5rpe", SetEffort("rir", "exact", 1), None),
+        ("target @٨.٥\u00a0rpe", None, "warmup"),
+    ],
+)
+def test_parser_classified_comment_collisions_round_trip(comment, effort, role):
+    line = ParsedSetLine(
+        weight_kg=5, reps=(4,), comment=comment, effort=effort, role=role
+    )
+    day = ParsedTrainingDay("2026-01-01", None, [ParsedExercise("Lift", [line])])
+    rendered = render_strength_text(day)
+    assert parse_weightxreps_text(rendered) == day
+
+
+def test_rpe_marker_without_space_before_at_remains_literal_and_render_stable():
+    line = _parse("5kg x 4 coach@8.5 rpe").exercises[0].sets[0]
+    assert line.comment == "coach@8.5 rpe"
+    day = ParsedTrainingDay("2026-01-01", None, [ParsedExercise("Lift", [line])])
+    rendered = render_strength_text(day)
+    assert rendered.splitlines()[-1] == "5kg x 4 coach@8.5 rpe"
+    assert render_strength_text(parse_weightxreps_text(rendered)) == rendered
+
+
+@pytest.mark.parametrize("comment", ["~comment~YWJj", "~c~literal"])
+def test_spaced_encoding_prefixes_remain_literal_and_render_stable(comment):
+    day = _parse(f"5kg x 4 {comment}")
+    assert day.exercises[0].sets[0].comment == comment
+    assert render_strength_text(day).splitlines()[-1] == f"5kg x 4 {comment}"
