@@ -1,8 +1,14 @@
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from training_sync.domain.training import ParsedSetLine
+from training_sync.domain.training import (
+    ParsedExercise,
+    ParsedSetLine,
+    ParsedTrainingDay,
+    SetEffort,
+)
 from training_sync.renderers.weightxreps_text import (
     parse_weightxreps_text,
     render_strength_text,
@@ -167,3 +173,65 @@ def test_unmarked_sets_remain_unknown_regardless_of_relative_load():
 def test_effort_is_rejected_on_consolidated_legacy_row():
     with pytest.raises(ValueError, match="consolidated"):
         _parse("20kg x 5, 5 @1 rir")
+    with pytest.raises(ValueError, match="consolidated"):
+        _parse("20kg x 5, 5 @warmup")
+
+
+def test_consolidated_historical_rpe_is_preserved_without_set_scope():
+    day = _parse("20kg x 5, 5 @8.5 rpe")
+    line = day.exercises[0].sets[0]
+    assert line.reps == (5, 5)
+    assert line.effort is None
+    assert line.rpe == 8.5
+    assert "@8.5 rpe" in render_strength_text(day)
+    assert parse_weightxreps_text(render_strength_text(day)) == day
+
+
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "target @7 rpe",
+        "cue @warmup",
+        "slash \\\\ and @ delimiter",
+        "~comment~literal",
+    ],
+)
+def test_marker_like_comments_round_trip_with_effort(comment):
+    line = ParsedSetLine(weight_kg=20, reps=(5,), comment=comment, rpe=8.5)
+    day = ParsedTrainingDay(
+        date="2026-01-01",
+        body_weight_kg=None,
+        exercises=[ParsedExercise(name="Synthetic Lift", sets=[line])],
+    )
+    parsed = parse_weightxreps_text(render_strength_text(day))
+    assert parsed.exercises[0].sets[0].comment == comment
+    assert parsed.exercises[0].sets[0].effort == line.effort
+    assert parse_weightxreps_text(render_strength_text(parsed)) == parsed
+
+
+def test_terminal_marker_like_comment_without_effort_round_trips():
+    line = ParsedSetLine(weight_kg=20, reps=(5,), comment="target @7 rpe")
+    day = ParsedTrainingDay(
+        date="2026-01-01",
+        body_weight_kg=None,
+        exercises=[ParsedExercise(name="Synthetic Lift", sets=[line])],
+    )
+    parsed = parse_weightxreps_text(render_strength_text(day))
+    assert parsed.exercises[0].sets[0].comment == "target @7 rpe"
+    assert parsed.exercises[0].sets[0].effort is None
+    assert parse_weightxreps_text(render_strength_text(parsed)) == parsed
+
+
+def test_legacy_rpe_dataclass_replace_updates_or_clears_without_clobbering_rir():
+    line = ParsedSetLine(weight_kg=20, reps=(5,), rpe=8.5)
+    assert replace(line, rpe=None).rpe is None
+    assert replace(line, rpe=9).rpe == 9
+    rir = ParsedSetLine(
+        weight_kg=20, reps=(5,), effort=SetEffort("rir", "exact", 2)
+    )
+    assert replace(rir).effort == rir.effort
+
+
+def test_malformed_rir_with_decimal_comma_fails_contextually():
+    with pytest.raises(ValueError, match="set 1"):
+        _parse("20kg x 5 @4,0 rir")

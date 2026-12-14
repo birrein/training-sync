@@ -1,5 +1,6 @@
 """Parser for Weight x Reps-compatible text blocks."""
 
+import base64
 import re
 from decimal import Decimal
 
@@ -13,6 +14,7 @@ from training_sync.domain.training import (
 
 DISTANCE_UNIT_KILOMETERS = "km"
 _DURATION_PREFIX = "@ Duration: "
+_COMMENT_PREFIX = "~comment~"
 _DISTANCE_PATTERN = re.compile(r"^(?P<distance>\d+(?:\.\d+)?)\s*(?P<unit>km)$")
 
 
@@ -64,9 +66,17 @@ def validate_strength_round_trip(day: ParsedTrainingDay) -> None:
 def _render_strength_set_line(set_line: ParsedSetLine) -> str:
     weight = "BW" if set_line.uses_bodyweight else f"{set_line.weight_kg:g}kg"
     reps = ", ".join(str(rep) for rep in set_line.reps)
-    suffix = f" {set_line.comment}" if set_line.comment else ""
-    if set_line.effort is not None and set_line.effort.metric == "rpe":
-        suffix += f" @{set_line.effort.value:g} rpe"
+    comment = set_line.comment
+    if comment and (
+        re.search(r"@(?:[ \t]*[0-9]+(?:\+)?[ \t]+(?:rir|rpe)|[ \t]*warmup)\s*$", comment, re.IGNORECASE)
+        or comment.startswith(_COMMENT_PREFIX)
+    ):
+        encoded = base64.urlsafe_b64encode(comment.encode("utf-8")).decode("ascii").rstrip("=")
+        comment = _COMMENT_PREFIX + encoded
+    suffix = f" {comment}" if comment else ""
+    stored_effort = set_line.effort or set_line.row_effort
+    if stored_effort is not None and stored_effort.metric == "rpe":
+        suffix += f" @{stored_effort.value:g} rpe"
     elif set_line.effort is not None and set_line.effort.kind == "lower_bound":
         suffix += f" @{set_line.effort.value:g}+ rir"
     elif set_line.effort is not None:
@@ -212,6 +222,8 @@ def _parse_set_line(line: str) -> ParsedSetLine:
         else:
             effort = value
     else:
+        if re.search(r"@[0-9]+,[0-9]+[ \t]+rir\s*$", reps_part, re.IGNORECASE):
+            raise ValueError("Malformed RIR decimal; use a whole-number RIR")
         reps_and_comment = reps_part
 
     reps_match = re.fullmatch(
@@ -224,9 +236,19 @@ def _parse_set_line(line: str) -> ParsedSetLine:
     if comment and comment.lstrip().startswith(","):
         raise ValueError(f"Unsupported set line: {line}")
     reps = tuple(int(rep.strip()) for rep in reps_text.split(","))
+    row_effort = None
     if len(reps) > 1 and (effort is not None or role == "warmup"):
-        raise ValueError("Effort or warm-up is not supported on a consolidated set line")
-    args = {"reps": reps, "comment": comment, "effort": effort, "role": role}
+        if effort is not None and effort.metric == "rpe":
+            row_effort, effort = effort, None
+        else:
+            raise ValueError("Effort or warm-up is not supported on a consolidated set line")
+    if comment and comment.startswith(_COMMENT_PREFIX):
+        encoded = comment.removeprefix(_COMMENT_PREFIX)
+        try:
+            comment = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode("utf-8")
+        except (ValueError, UnicodeDecodeError) as error:
+            raise ValueError("Malformed encoded comment") from error
+    args = {"reps": reps, "comment": comment, "effort": effort, "row_effort": row_effort, "role": role}
     if weight_part.upper() == "BW":
         return ParsedSetLine(weight_kg=0.0, uses_bodyweight=True, **args)
     if weight_part.endswith("kg"):

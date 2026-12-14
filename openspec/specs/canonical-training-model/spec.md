@@ -38,7 +38,7 @@ The system SHALL preserve ordered exercises and sets, set role, repetitions, and
 - **THEN** the canonical strength session preserves their order and distinct load and set roles without inventing kilograms for non-mass work
 
 ### Requirement: Preserve effort at its observed scope
-The system MUST represent RIR or RPE at set, exercise, or session scope with provenance and MUST NOT silently expand an observation to a more granular scope. A parsed physical set MUST store at most one tagged effort value (exact RIR, lower-bound RIR, or historical exact RPE); absence MUST remain distinct from RIR 0. The legacy `ParsedSetLine.rpe` constructor argument and read accessor MUST map to that same canonical effort value, not a second stored field. A completed set's role MUST remain unknown unless explicitly marked `@warmup`; warm-up MUST be effort-free.
+The system MUST represent RIR or RPE at set, exercise, or session scope with provenance and MUST NOT silently expand an observation to a more granular scope. A parsed physical set MUST store at most one tagged effort value (exact RIR, lower-bound RIR, or historical exact RPE); absence MUST remain distinct from RIR 0. The legacy `ParsedSetLine.rpe` constructor argument and read accessor MUST map to one canonical effort value, not a duplicate compatibility field. A set-attached observation is exposed as `set_effort`; historical RPE on a consolidated row remains row-scoped and MUST NOT be presented as effort for each physical set. A completed set's role MUST remain unknown unless explicitly marked `@warmup`; warm-up MUST be effort-free.
 
 #### Scenario: RIR and warm-up annotations are parsed per physical set
 - **WHEN** a daily strength line ends in `@0 rir`, `@4+ rir`, historical RPE, or `@warmup`

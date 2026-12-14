@@ -123,6 +123,9 @@ class SetEffort:
             raise ValueError("RIR must be a whole number between 0 and 999")
 
 
+_RPE_UNSET = object()
+
+
 @dataclass(frozen=True, init=False)
 class ParsedSetLine:
     weight_kg: float
@@ -134,6 +137,7 @@ class ParsedSetLine:
     distance_unit: str | None
     comment: str | None
     effort: SetEffort | None
+    row_effort: SetEffort | None
     role: str | None
 
     def __init__(
@@ -146,19 +150,35 @@ class ParsedSetLine:
         distance: float | None = None,
         distance_unit: str | None = None,
         comment: str | None = None,
-        rpe: float | None = None,
+        rpe: float | None | object = _RPE_UNSET,
         *,
         effort: SetEffort | None = None,
+        row_effort: SetEffort | None = None,
         role: str | None = None,
     ) -> None:
-        if rpe is not None and effort is not None:
-            raise ValueError("Specify either legacy rpe or canonical effort, not both")
+        if rpe is not _RPE_UNSET:
+            if rpe is None:
+                if effort is not None and effort.metric == "rpe":
+                    effort = None
+                if row_effort is not None and row_effort.metric == "rpe":
+                    row_effort = None
+            elif effort is not None or row_effort is not None:
+                if effort is not None and effort.metric == "rpe":
+                    effort = SetEffort(metric="rpe", kind="exact", value=float(rpe))
+                elif row_effort is not None and row_effort.metric == "rpe":
+                    row_effort = SetEffort(metric="rpe", kind="exact", value=float(rpe))
+                else:
+                    raise ValueError("Specify either legacy rpe or canonical effort, not both")
+            elif len(reps) > 1:
+                row_effort = SetEffort(metric="rpe", kind="exact", value=float(rpe))
+            else:
+                effort = SetEffort(metric="rpe", kind="exact", value=float(rpe))
+        if effort is not None and effort.metric == "rpe" and row_effort is not None:
+            raise ValueError("RPE must have only one canonical storage scope")
         if role not in {None, "warmup"}:
             raise ValueError("Completed set role must be warmup or unknown")
-        canonical_effort = effort or (
-            SetEffort(metric="rpe", kind="exact", value=rpe) if rpe is not None else None
-        )
-        if role == "warmup" and canonical_effort is not None:
+        canonical_effort = effort
+        if role == "warmup" and (canonical_effort is not None or row_effort is not None):
             raise ValueError("Warm-up sets cannot carry effort")
         object.__setattr__(self, "weight_kg", weight_kg)
         object.__setattr__(self, "reps", reps)
@@ -169,12 +189,18 @@ class ParsedSetLine:
         object.__setattr__(self, "distance_unit", distance_unit)
         object.__setattr__(self, "comment", comment)
         object.__setattr__(self, "effort", canonical_effort)
+        object.__setattr__(self, "row_effort", row_effort)
         object.__setattr__(self, "role", role)
 
     @property
+    def set_effort(self) -> SetEffort | None:
+        return self.effort
+
+    @property
     def rpe(self) -> float | None:
-        """Compatibility view for historical callers; effort is stored once."""
-        return self.effort.value if self.effort and self.effort.metric == "rpe" else None
+        """Compatibility view for set RPE or historical consolidated-row RPE."""
+        value = self.effort or self.row_effort
+        return value.value if value and value.metric == "rpe" else None
 
 
 @dataclass(frozen=True)
