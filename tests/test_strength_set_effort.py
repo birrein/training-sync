@@ -113,6 +113,17 @@ def test_nonterminal_at_comments_round_trip_without_marker_interpretation(line):
     assert parse_weightxreps_text(render_strength_text(day)) == day
 
 
+@pytest.mark.parametrize("annotation", ["@1rir", "@1 0 rir", "@1\u00a0rir"])
+def test_malformed_rir_marker_intent_is_not_a_legacy_comment(annotation):
+    with pytest.raises(ValueError) as exc:
+        _parse(f"2kg x 4 {annotation}")
+    message = str(exc.value)
+    assert "Exercise 'Synthetic Lift'" in message
+    assert "set 1" in message
+    assert "note line 4" in message
+    assert "Expected weight x reps with @0 rir, @ 1 rir, @4+ rir, @N rpe, or @warmup" in message
+
+
 def test_legacy_rpe_whitespace_and_unicode_numeric_grammar():
     with pytest.raises(ValueError):
         _parse("2kg x 4@8.5rpe")

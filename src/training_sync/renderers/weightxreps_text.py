@@ -240,7 +240,11 @@ def _is_terminal_marker(segment: str, *, preceding: str) -> bool:
         return True
     if re.fullmatch(r"[0-9]+\+?[ \t]+rir", value, re.IGNORECASE):
         return True
-    if re.fullmatch(r"[\d+\-][\w.+\-]*[ \t]+rir", value, re.IGNORECASE):
+    if re.fullmatch(
+        r"[\d+\-][\w.+\-]*(?:\s+[\d+\-][\w.+\-]*)*\s*rir",
+        value,
+        re.IGNORECASE,
+    ):
         return True
     # Historical RPE requires whitespace before @ and retains Python Unicode \d/\s.
     return bool(

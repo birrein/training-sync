@@ -262,6 +262,37 @@ def test_preview_reports_absolute_note_line_for_invalid_set_marker(tmp_path):
         load_weightxreps_day_from_vault(vault, "2026-01-01")
 
 
+@pytest.mark.parametrize("annotation", ["@1rir", "@1 0 rir", "@1\u00a0rir"])
+def test_preview_rejects_malformed_terminal_rir_without_writing(tmp_path, annotation):
+    vault = tmp_path / "vault"
+    daily = vault / "daily/2026/01-January/2026-01-01-Thursday.md"
+    daily.parent.mkdir(parents=True)
+    daily.write_text(
+        f"""# Synthetic
+
+## 🏃 Training
+```text
+2026-01-01
+
+#Synthetic Lift
+2kg x 4 {annotation}
+```
+""",
+        encoding="utf-8",
+    )
+    original = daily.read_bytes()
+
+    with pytest.raises(ValueError) as exc:
+        load_weightxreps_day_from_vault(vault, "2026-01-01")
+
+    message = str(exc.value)
+    assert "Exercise 'Synthetic Lift'" in message
+    assert "set 1" in message
+    assert "note line 8" in message
+    assert "Expected weight x reps with @0 rir, @ 1 rir, @4+ rir, @N rpe, or @warmup" in message
+    assert daily.read_bytes() == original
+
+
 def test_preview_line_offset_uses_selected_section_when_earlier_fence_matches(tmp_path):
     vault = tmp_path / "vault"
     daily = vault / "daily/2026/01-January/2026-01-01-Thursday.md"
