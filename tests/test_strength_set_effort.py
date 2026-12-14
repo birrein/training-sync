@@ -232,6 +232,15 @@ def test_legacy_rpe_dataclass_replace_updates_or_clears_without_clobbering_rir()
     assert replace(rir).effort == rir.effort
 
 
+def test_legacy_rpe_replace_attaches_when_dataclass_state_is_empty():
+    parsed = ParsedSetLine(weight_kg=20, reps=(5,))
+    assert replace(parsed, rpe=8.5).effort == SetEffort("rpe", "exact", 8.5)
+    grouped = ParsedSetLine(weight_kg=20, reps=(5, 6))
+    replaced = replace(grouped, rpe=8.5)
+    assert replaced.effort is None
+    assert replaced.row_effort == SetEffort("rpe", "exact", 8.5)
+
+
 @pytest.mark.parametrize(
     ("comment", "effort", "role"),
     [
@@ -279,6 +288,13 @@ def test_terminal_looking_decimal_rpe_comment_and_comment_with_effort_round_trip
         line = ParsedSetLine(weight_kg=20, reps=(5,), comment="target @8.5 rpe", effort=effort)
         day = ParsedTrainingDay("2026-01-01", None, [ParsedExercise("Synthetic Lift", [line])])
         assert parse_weightxreps_text(render_strength_text(day)) == day
+
+
+@pytest.mark.parametrize("effort", [None, SetEffort("rir", "exact", 1)])
+def test_structural_comments_starting_with_comma_round_trip(effort):
+    line = ParsedSetLine(weight_kg=20, reps=(5,), comment=", target @4 rir", effort=effort)
+    day = ParsedTrainingDay("2026-01-01", None, [ParsedExercise("Synthetic Lift", [line])])
+    assert parse_weightxreps_text(render_strength_text(day)) == day
 
 
 def test_legacy_rpe_constructor_rejects_canonical_conflicts_but_replace_updates():
@@ -362,3 +378,33 @@ def test_spaced_encoding_prefixes_remain_literal_and_render_stable(comment):
     day = _parse(f"5kg x 4 {comment}")
     assert day.exercises[0].sets[0].comment == comment
     assert render_strength_text(day).splitlines()[-1] == f"5kg x 4 {comment}"
+
+
+@pytest.mark.parametrize(
+    ("token", "decoded"),
+    [("QDQgcmly", "@4 rir"), ("QHdhcm11cA", "@warmup")],
+)
+def test_spaced_legacy_comments_decode_only_with_explicit_opt_in(token, decoded):
+    text = f"""2026-01-01
+
+#Lift
+20kg x 5 ~comment~{token}"""
+    literal = _parse(f"20kg x 5 ~comment~{token}").exercises[0].sets[0]
+    assert literal.comment == f"~comment~{token}"
+    assert literal.effort is None and literal.role is None
+    parsed = parse_weightxreps_text(text, decode_legacy_comments=True)
+    line = parsed.exercises[0].sets[0]
+    assert line.comment == decoded
+    assert line.effort is None and line.role is None
+
+
+def test_malformed_opted_in_legacy_comment_has_bounded_context():
+    with pytest.raises(ValueError) as exc:
+        parse_weightxreps_text(
+            """2026-01-01
+
+#Lift
+20kg x 5 ~comment~%%%""",
+            decode_legacy_comments=True,
+        )
+    assert str(exc.value).startswith("Exercise 'Lift', set 1, note line 4:")

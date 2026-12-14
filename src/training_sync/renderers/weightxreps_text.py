@@ -107,7 +107,9 @@ def _render_strength_set_line(set_line: ParsedSetLine) -> str:
     return f"{weight} x {reps}{suffix}"
 
 
-def parse_weightxreps_text(text: str, *, line_offset: int = 0) -> ParsedTrainingDay:
+def parse_weightxreps_text(
+    text: str, *, line_offset: int = 0, decode_legacy_comments: bool = False
+) -> ParsedTrainingDay:
     lines = [
         (line.strip(), index + line_offset)
         for index, line in enumerate(text.splitlines(), start=1)
@@ -126,7 +128,9 @@ def parse_weightxreps_text(text: str, *, line_offset: int = 0) -> ParsedTraining
         nonlocal current_name, current_lines
         if current_name is None:
             return
-        exercise = _parse_exercise_block(current_name, current_lines)
+        exercise = _parse_exercise_block(
+            current_name, current_lines, decode_legacy_comments=decode_legacy_comments
+        )
         if exercise is not None:
             exercises.append(exercise)
         current_name = None
@@ -150,7 +154,12 @@ def parse_weightxreps_text(text: str, *, line_offset: int = 0) -> ParsedTraining
     return ParsedTrainingDay(date=date, body_weight_kg=body_weight, exercises=exercises)
 
 
-def _parse_exercise_block(name: str, numbered_lines: list[tuple[str, int]]) -> ParsedExercise | None:
+def _parse_exercise_block(
+    name: str,
+    numbered_lines: list[tuple[str, int]],
+    *,
+    decode_legacy_comments: bool = False,
+) -> ParsedExercise | None:
     lines = [line for line, _ in numbered_lines]
     duration_line = next((line for line in lines if line.startswith(_DURATION_PREFIX)), None)
     if duration_line is None:
@@ -160,7 +169,9 @@ def _parse_exercise_block(name: str, numbered_lines: list[tuple[str, int]]) -> P
             if line.startswith("@ "):
                 continue
             try:
-                parsed_set = _parse_set_line(line)
+                parsed_set = _parse_set_line(
+                    line, decode_legacy_comments=decode_legacy_comments
+                )
                 parsed_sets.append(parsed_set)
                 physical_set_count += len(parsed_set.reps)
             except ValueError as error:
@@ -213,7 +224,7 @@ def _parse_duration_ms(value: str) -> int:
     return int(total_seconds * 1000)
 
 
-def _parse_set_line(line: str) -> ParsedSetLine:
+def _parse_set_line(line: str, *, decode_legacy_comments: bool = False) -> ParsedSetLine:
     parts = [part.strip() for part in line.split(" x ", 1)]
     if len(parts) != 2:
         raise ValueError(f"Unsupported set line: {line}")
@@ -233,6 +244,33 @@ def _parse_set_line(line: str) -> ParsedSetLine:
         reps_part = comment_field.group("reps")
         if comment_field.group("tail"):
             reps_part += " " + comment_field.group("tail")
+    legacy_comment = re.match(
+        r"^(?P<reps>[+-]?\d+(?:\s*,\s*[+-]?\d+)*)\s+~comment~(?P<value>.*)$",
+        reps_part,
+    )
+    decoded_legacy_comment = None
+    if legacy_comment:
+        raw_value = legacy_comment.group("value")
+        if decode_legacy_comments:
+            try:
+                if not re.fullmatch(r"[A-Za-z0-9_-]+", raw_value):
+                    raise ValueError
+                decoded_legacy_comment = base64.b64decode(
+                    raw_value + "=" * (-len(raw_value) % 4), altchars=b"-_", validate=True
+                ).decode("utf-8")
+            except (ValueError, UnicodeDecodeError) as error:
+                raise ValueError("Malformed legacy encoded comment") from error
+        else:
+            try:
+                decoded = base64.b64decode(
+                    raw_value + "=" * (-len(raw_value) % 4), altchars=b"-_", validate=True
+                ).decode("utf-8")
+            except (ValueError, UnicodeDecodeError):
+                decoded = ""
+            if decoded.startswith("@") and _is_terminal_marker(decoded[1:], preceding=" "):
+                decoded_legacy_comment = f"~comment~{raw_value}"
+        if decoded_legacy_comment is not None:
+            reps_part = legacy_comment.group("reps")
     suffix_parts = reps_part.split("@")
     terminal_start = None
     if len(suffix_parts) > 1 and _is_terminal_marker(
@@ -269,12 +307,16 @@ def _parse_set_line(line: str) -> ParsedSetLine:
     if not reps_match:
         raise ValueError(f"Unsupported set line: {line}")
     reps_text, comment = reps_match.group(1), reps_match.group(2)
+    if comment and comment.lstrip().startswith(","):
+        raise ValueError(f"Unsupported set line: {line}")
     if encoded_comment is not None:
         if comment is not None:
             raise ValueError("Encoded comment field cannot be combined with a raw comment")
         comment = encoded_comment
-    if comment and comment.lstrip().startswith(","):
-        raise ValueError(f"Unsupported set line: {line}")
+    elif decoded_legacy_comment is not None:
+        if comment is not None:
+            raise ValueError("Legacy encoded comment cannot be combined with a raw comment")
+        comment = decoded_legacy_comment
     reps = tuple(int(rep.strip()) for rep in reps_text.split(","))
     row_effort = None
     if len(reps) > 1 and (effort is not None or role == "warmup"):

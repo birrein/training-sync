@@ -190,7 +190,7 @@ class ParsedSetLine:
                     row_effort_value = replacement
                 else:
                     set_effort = replacement
-            elif _effort_state is not _EFFORT_UNSET:
+            elif _effort_state is not _EFFORT_UNSET and state is not None:
                 raise ValueError("Specify either legacy rpe or canonical effort, not both")
             elif len(reps) > 1:
                 row_effort_value = SetEffort(metric="rpe", kind="exact", value=float(rpe))

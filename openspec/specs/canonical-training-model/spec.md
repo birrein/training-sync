@@ -51,6 +51,7 @@ The system MUST represent RIR or RPE at set, exercise, or session scope with pro
 #### Scenario: Serialized comments cannot be mistaken for terminal markers
 - **WHEN** a strength comment is classified as terminal effort/role syntax by the daily parser in its rendered context
 - **THEN** the renderer uses a structurally delimited quoted comment field; spaced legacy comment-prefix literals remain ordinary comments and ordinary legacy comments remain unchanged
+- **AND** ambiguous spaced `~comment~...` text is preserved literally by default; only callers that know a block came from the earlier renderer may explicitly opt into read-only decoding, which places decoded text in the comment and never interprets it as effort or role
 
 #### Scenario: Consolidated legacy rows remain unmarked
 - **WHEN** a legacy row consolidates multiple physical repetitions without effort or role

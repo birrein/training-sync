@@ -320,6 +320,30 @@ def test_preview_line_offset_uses_selected_section_when_earlier_fence_matches(tm
     assert daily.read_bytes() == original
 
 
+def test_preview_preserves_ambiguous_legacy_comment_without_writing(tmp_path):
+    vault = tmp_path / "vault"
+    daily = vault / "daily/2026/01-January/2026-01-01-Thursday.md"
+    daily.parent.mkdir(parents=True)
+    content = """# Synthetic
+
+## 🏃 Training
+```text
+2026-01-01
+
+#Synthetic Lift
+20kg x 5 ~comment~QDQgcmly
+```
+"""
+    daily.write_text(content, encoding="utf-8")
+    original = daily.read_bytes()
+
+    loaded = load_weightxreps_day_from_vault(vault, "2026-01-01")
+
+    assert loaded.exercises[0].sets[0].comment == "~comment~QDQgcmly"
+    assert loaded.exercises[0].sets[0].effort is None
+    assert daily.read_bytes() == original
+
+
 def test_preview_keeps_grouped_legacy_rpe_row_scoped_without_writing(tmp_path):
     vault = tmp_path / "vault"
     daily = vault / "daily/2026/01-January/2026-01-01-Thursday.md"
