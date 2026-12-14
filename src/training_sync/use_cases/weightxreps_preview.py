@@ -8,7 +8,10 @@ from training_sync.renderers.weightxreps_text import (
     parse_weightxreps_text,
 )
 from training_sync.vault.daily import daily_note_path
-from training_sync.vault.training_block import extract_training_section
+from training_sync.vault.training_block import (
+    TRAINING_HEADING,
+    extract_training_section,
+)
 from training_sync.weightxreps.exercise_mapping import ExerciseMapping
 from training_sync.weightxreps.exercise_resolution import resolve_exercise_ids
 from training_sync.weightxreps.jeditor import build_jeditor_rows
@@ -39,7 +42,8 @@ def load_weightxreps_day_from_vault(vault_root: Path, date: str) -> ParsedTraini
 
     note_text = note_path.read_text(encoding="utf-8")
     training_section = extract_training_section(note_text)
-    section_start = note_text.find(training_section)
+    heading_start = note_text.find(TRAINING_HEADING)
+    section_start = note_text.find(training_section, heading_start + len(TRAINING_HEADING))
     section_line_offset = note_text[:section_start].count("\n")
     parsed_blocks = [
         parse_weightxreps_text(text_block, line_offset=section_line_offset + block_line_offset)

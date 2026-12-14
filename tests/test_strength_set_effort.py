@@ -97,6 +97,44 @@ def test_legacy_rpe_decimal_constructors_and_property_share_canonical_effort():
     assert "@8.5 rpe" in render_strength_text(parsed)
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "2kg x 4 cue @coach before warmup",
+        "2kg x 4 cue @warmup @coach",
+    ],
+)
+def test_nonterminal_at_comments_round_trip_without_marker_interpretation(line):
+    day = _parse(line)
+    parsed = day.exercises[0].sets[0]
+    assert parsed.effort is None
+    assert parsed.role is None
+    assert render_strength_text(day).splitlines()[-1] == line
+    assert parse_weightxreps_text(render_strength_text(day)) == day
+
+
+def test_legacy_rpe_whitespace_and_unicode_numeric_grammar():
+    with pytest.raises(ValueError):
+        _parse("2kg x 4@8.5rpe")
+
+    unicode_rpe = _parse("2kg x 3 @٨.٥\u00a0rpe")
+    assert unicode_rpe.exercises[0].sets[0].rpe == 8.5
+
+
+def test_legacy_rep_tokenization_and_punctuation_boundary():
+    parsed = _parse("9kg x +5, ٦")
+    assert parsed.exercises[0].sets[0].reps == (5, 6)
+    with pytest.raises(ValueError):
+        _parse("2kg x 4 , 8.5")
+
+
+def test_invalid_marker_reports_physical_set_number_after_consolidation():
+    with pytest.raises(ValueError, match="set 4"):
+        parse_weightxreps_text(
+            "2026-01-01\n\n#Synthetic Lift\n4kg x 4, 4, 4\n2kg x 4 @1000 rir\n"
+        )
+
+
 def test_legacy_comments_and_unmarked_or_consolidated_sets_are_preserved():
     day = parse_weightxreps_text(
         "2026-01-01\n\n#Synthetic Lift\n20kg x 5, 5\n20kg x 5 note @ effort\n"

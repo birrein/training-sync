@@ -124,16 +124,17 @@ def _parse_exercise_block(name: str, numbered_lines: list[tuple[str, int]]) -> P
     duration_line = next((line for line in lines if line.startswith(_DURATION_PREFIX)), None)
     if duration_line is None:
         parsed_sets = []
-        set_index = 0
+        physical_set_count = 0
         for line, line_number in numbered_lines:
             if line.startswith("@ "):
                 continue
-            set_index += 1
             try:
-                parsed_sets.append(_parse_set_line(line))
+                parsed_set = _parse_set_line(line)
+                parsed_sets.append(parsed_set)
+                physical_set_count += len(parsed_set.reps)
             except ValueError as error:
                 raise ValueError(
-                    f"Exercise {name!r}, set {set_index}, note line {line_number}: {error}. "
+                    f"Exercise {name!r}, set {physical_set_count + 1}, note line {line_number}: {error}. "
                     "Expected weight x reps with @0 rir, @ 1 rir, @4+ rir, "
                     "@N rpe, or @warmup"
                 ) from error
@@ -187,31 +188,41 @@ def _parse_set_line(line: str) -> ParsedSetLine:
         raise ValueError(f"Unsupported set line: {line}")
     weight_part, reps_part = parts
     suffix_parts = reps_part.split("@")
-    marker_start = next(
-        (index for index in range(1, len(suffix_parts))
-         if _looks_like_terminal_marker(suffix_parts[index].strip())),
-        None,
-    )
+    terminal_start = None
+    if len(suffix_parts) > 1 and _is_terminal_marker(
+        suffix_parts[-1].strip(), preceding=suffix_parts[-2]
+    ):
+        terminal_start = len(suffix_parts) - 1
+        while terminal_start > 1 and _is_terminal_marker(
+            suffix_parts[terminal_start - 1].strip(),
+            preceding=suffix_parts[terminal_start - 2],
+        ):
+            terminal_start -= 1
+
     effort = None
     role = None
-    comment = None
-    if marker_start is not None:
-        reps_and_comment = "@".join(suffix_parts[:marker_start]).strip()
-        marker_texts = [part.strip() for part in suffix_parts[marker_start:]]
-        parsed_markers = [_parse_terminal_marker(marker) for marker in marker_texts]
-        if len(parsed_markers) != 1:
+    if terminal_start is not None:
+        reps_and_comment = "@".join(suffix_parts[:terminal_start]).strip()
+        marker_texts = [part.strip() for part in suffix_parts[terminal_start:]]
+        if len(marker_texts) != 1:
             raise ValueError("A set may have only one terminal effort or role marker")
-        kind, value = parsed_markers[0]
+        kind, value = _parse_terminal_marker(marker_texts[0])
         if kind == "warmup":
             role = "warmup"
         else:
             effort = value
     else:
         reps_and_comment = reps_part
-    reps_match = re.fullmatch(r"([0-9]+(?:\s*,\s*[0-9]+)*)(?:\s+(.*))?", reps_and_comment)
+
+    reps_match = re.fullmatch(
+        r"([+-]?\d+(?:\s*,\s*[+-]?\d+)*)(?:\s+(.*))?",
+        reps_and_comment,
+    )
     if not reps_match:
         raise ValueError(f"Unsupported set line: {line}")
     reps_text, comment = reps_match.group(1), reps_match.group(2)
+    if comment and comment.lstrip().startswith(","):
+        raise ValueError(f"Unsupported set line: {line}")
     reps = tuple(int(rep.strip()) for rep in reps_text.split(","))
     if len(reps) > 1 and (effort is not None or role == "warmup"):
         raise ValueError("Effort or warm-up is not supported on a consolidated set line")
@@ -223,13 +234,23 @@ def _parse_set_line(line: str) -> ParsedSetLine:
     raise ValueError(f"Unsupported set line: {line}")
 
 
-def _looks_like_terminal_marker(segment: str) -> bool:
-    return bool(re.search(r"(?:rir|rpe|warmup)\s*$", segment, re.IGNORECASE))
+def _is_terminal_marker(segment: str, *, preceding: str) -> bool:
+    value = segment.strip()
+    if re.fullmatch(r"warmup", value, re.IGNORECASE):
+        return True
+    if re.fullmatch(r"[0-9]+\+?[ \t]+rir", value, re.IGNORECASE):
+        return True
+    if re.fullmatch(r"[\d+\-][\w.+\-]*[ \t]+rir", value, re.IGNORECASE):
+        return True
+    # Historical RPE requires whitespace before @ and retains Python Unicode \d/\s.
+    return bool(
+        preceding[-1:].isspace()
+        and re.fullmatch(r"\d+(?:\.\d+)?\s*rpe", value, re.IGNORECASE)
+    )
 
 
 def _parse_terminal_marker(segment: str) -> tuple[str, SetEffort | None]:
-    warmup = re.fullmatch(r"warmup", segment, re.IGNORECASE)
-    if warmup:
+    if re.fullmatch(r"warmup", segment, re.IGNORECASE):
         return "warmup", None
     rir = re.fullmatch(r"([0-9]+)(\+?)[ \t]+rir", segment, re.IGNORECASE)
     if rir:
@@ -241,7 +262,7 @@ def _parse_terminal_marker(segment: str) -> tuple[str, SetEffort | None]:
             kind="lower_bound" if rir.group(2) else "exact",
             value=value,
         )
-    rpe = re.fullmatch(r"(\d+(?:\.\d+)?)[ \t]*rpe", segment, re.IGNORECASE)
+    rpe = re.fullmatch(r"(\d+(?:\.\d+)?)\s*rpe", segment, re.IGNORECASE)
     if rpe:
         return "rpe", SetEffort(metric="rpe", kind="exact", value=float(rpe.group(1)))
     raise ValueError(f"Malformed terminal effort/role marker @{segment}")

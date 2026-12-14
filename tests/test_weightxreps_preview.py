@@ -262,6 +262,33 @@ def test_preview_reports_absolute_note_line_for_invalid_set_marker(tmp_path):
         load_weightxreps_day_from_vault(vault, "2026-01-01")
 
 
+def test_preview_line_offset_uses_selected_section_when_earlier_fence_matches(tmp_path):
+    vault = tmp_path / "vault"
+    daily = vault / "daily/2026/01-January/2026-01-01-Thursday.md"
+    daily.parent.mkdir(parents=True)
+    content = """# Synthetic
+```text
+2026-01-01
+#Synthetic Lift
+20kg x 5 @1000 rir
+```
+
+## 🏃 Training
+```text
+2026-01-01
+#Synthetic Lift
+20kg x 5 @1000 rir
+```
+"""
+    daily.write_text(content, encoding="utf-8")
+    original = daily.read_bytes()
+
+    with pytest.raises(ValueError, match="note line 12"):
+        load_weightxreps_day_from_vault(vault, "2026-01-01")
+
+    assert daily.read_bytes() == original
+
+
 def test_preview_weightxreps_day_requires_exercise_resolution_before_new_exercise(tmp_path):
     vault = tmp_path / "vault"
     daily = vault / "daily/2026/06-June/2026-06-19-Friday.md"
