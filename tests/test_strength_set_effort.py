@@ -232,6 +232,68 @@ def test_legacy_rpe_dataclass_replace_updates_or_clears_without_clobbering_rir()
     assert replace(rir).effort == rir.effort
 
 
+@pytest.mark.parametrize(
+    ("comment", "effort", "role"),
+    [
+        ("slash \\\\ unicode café @, marker @8.5 rpe", None, None),
+        ("@4,0 rir", SetEffort("rir", "exact", 0), None),
+        ("~comment~A", None, "warmup"),
+        ("target @8.5 rpe", None, None),
+        ("target @8.5 rpe", SetEffort("rir", "lower_bound", 4), None),
+    ],
+)
+def test_structurally_quoted_comment_collision_set_round_trips(comment, effort, role):
+    line = ParsedSetLine(
+        weight_kg=20, reps=(5,), comment=comment, effort=effort, role=role
+    )
+    day = ParsedTrainingDay("2026-01-01", None, [ParsedExercise("Synthetic Lift", [line])])
+    rendered = render_strength_text(day)
+    assert "5~c~" in rendered
+    assert parse_weightxreps_text(rendered) == day
+
+
 def test_malformed_rir_with_decimal_comma_fails_contextually():
     with pytest.raises(ValueError, match="set 1"):
         _parse("20kg x 5 @4,0 rir")
+
+
+def test_old_comment_prefix_literals_are_not_decoded_or_rejected():
+    for literal in ("~comment~YWJj", "~comment~A"):
+        parsed = _parse(f"20kg x 5 {literal}").exercises[0].sets[0]
+        assert parsed.comment == literal
+
+
+def test_programmatic_decimal_comma_comment_round_trips_but_authored_marker_rejects():
+    line = ParsedSetLine(weight_kg=20, reps=(5,), comment="@4,0 rir")
+    day = ParsedTrainingDay("2026-01-01", None, [ParsedExercise("Synthetic Lift", [line])])
+    assert parse_weightxreps_text(render_strength_text(day)) == day
+    with pytest.raises(ValueError, match="note line 4"):
+        _parse("20kg x 5 @4,0 rir")
+
+
+def test_terminal_looking_decimal_rpe_comment_and_comment_with_effort_round_trip():
+    for effort in (None, SetEffort("rir", "exact", 1)):
+        line = ParsedSetLine(weight_kg=20, reps=(5,), comment="target @8.5 rpe", effort=effort)
+        day = ParsedTrainingDay("2026-01-01", None, [ParsedExercise("Synthetic Lift", [line])])
+        assert parse_weightxreps_text(render_strength_text(day)) == day
+
+
+def test_legacy_rpe_constructor_rejects_canonical_conflicts_but_replace_updates():
+    rir = ParsedSetLine(weight_kg=20, reps=(5,), effort=SetEffort("rir", "exact", 2))
+    with pytest.raises(ValueError, match="either legacy rpe or canonical effort"):
+        ParsedSetLine(20, (5,), False, 0, None, None, None, None, 9, effort=rir.effort)
+    canonical_rpe = SetEffort("rpe", "exact", 8.5)
+    with pytest.raises(ValueError, match="either legacy rpe or canonical effort"):
+        ParsedSetLine(20, (5,), False, 0, None, None, None, None, 9, effort=canonical_rpe)
+    assert replace(rir, effort=SetEffort("rir", "exact", 3)).effort.value == 3
+    rpe = ParsedSetLine(weight_kg=20, reps=(5,), rpe=8.5)
+    assert replace(rpe, rpe=None).rpe is None
+    assert replace(rpe, rpe=9).rpe == 9
+    assert replace(rir).effort == rir.effort
+
+
+def test_grouped_row_rpe_cannot_become_set_effort_when_reps_are_narrowed():
+    grouped = ParsedSetLine(weight_kg=20, reps=(5, 5), rpe=8.5)
+    with pytest.raises(ValueError, match="row-scoped RPE"):
+        replace(grouped, reps=(5,))
+    assert replace(grouped, reps=(5, 6)).row_effort == grouped.row_effort

@@ -48,6 +48,10 @@ The system MUST represent RIR or RPE at set, exercise, or session scope with pro
 - **WHEN** a set line contains multiple terminal markers, malformed RIR syntax, or RIR outside 0–999
 - **THEN** parsing fails with exercise, physical-set, and note-line context before a preview can produce destination rows
 
+#### Scenario: Serialized comments cannot be mistaken for terminal markers
+- **WHEN** a strength comment collides with terminal effort/role syntax or the historical comment-prefix literal
+- **THEN** the renderer uses a structurally delimited quoted comment field, and parsing restores the comment before classifying terminal markers; ordinary legacy comments remain unchanged
+
 #### Scenario: Consolidated legacy rows remain unmarked
 - **WHEN** a legacy row consolidates multiple physical repetitions without effort or role
 - **THEN** the parser preserves its order and multiplicity; an effort- or warm-up-marked consolidated row is rejected

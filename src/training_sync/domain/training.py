@@ -4,8 +4,9 @@ These values deliberately carry only stable cross-provider concepts.  Provider
 payloads and dense telemetry stay in their adapters or ``SourceArtifact``.
 """
 
+import sys
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 from datetime import datetime
 from enum import StrEnum
 
@@ -128,6 +129,7 @@ _RPE_UNSET = object()
 
 @dataclass(frozen=True, init=False)
 class ParsedSetLine:
+    rpe: InitVar[float | None | object] = _RPE_UNSET
     weight_kg: float
     reps: tuple[int, ...]
     uses_bodyweight: bool
@@ -157,15 +159,22 @@ class ParsedSetLine:
         role: str | None = None,
     ) -> None:
         if rpe is not _RPE_UNSET:
+            caller = sys._getframe(1)
+            # dataclasses.replace forwards InitVars from the compatibility view;
+            # explicit constructor arguments must not overwrite canonical values.
+            forwarded = (
+                caller.f_globals.get("__name__") == "dataclasses"
+                and caller.f_code.co_name == "_replace"
+            )
             if rpe is None:
                 if effort is not None and effort.metric == "rpe":
                     effort = None
                 if row_effort is not None and row_effort.metric == "rpe":
                     row_effort = None
             elif effort is not None or row_effort is not None:
-                if effort is not None and effort.metric == "rpe":
+                if forwarded and effort is not None and effort.metric == "rpe":
                     effort = SetEffort(metric="rpe", kind="exact", value=float(rpe))
-                elif row_effort is not None and row_effort.metric == "rpe":
+                elif forwarded and row_effort is not None and row_effort.metric == "rpe":
                     row_effort = SetEffort(metric="rpe", kind="exact", value=float(rpe))
                 else:
                     raise ValueError("Specify either legacy rpe or canonical effort, not both")
@@ -175,6 +184,8 @@ class ParsedSetLine:
                 effort = SetEffort(metric="rpe", kind="exact", value=float(rpe))
         if effort is not None and effort.metric == "rpe" and row_effort is not None:
             raise ValueError("RPE must have only one canonical storage scope")
+        if row_effort is not None and (row_effort.metric != "rpe" or len(reps) <= 1):
+            raise ValueError("Historical row-scoped RPE cannot be narrowed to a physical set")
         if role not in {None, "warmup"}:
             raise ValueError("Completed set role must be warmup or unknown")
         canonical_effort = effort
@@ -196,11 +207,15 @@ class ParsedSetLine:
     def set_effort(self) -> SetEffort | None:
         return self.effort
 
-    @property
-    def rpe(self) -> float | None:
-        """Compatibility view for set RPE or historical consolidated-row RPE."""
-        value = self.effort or self.row_effort
-        return value.value if value and value.metric == "rpe" else None
+
+
+def _parsed_set_line_rpe(line: ParsedSetLine) -> float | None:
+    """Compatibility view for set RPE or historical consolidated-row RPE."""
+    value = line.effort or line.row_effort
+    return value.value if value and value.metric == "rpe" else None
+
+
+ParsedSetLine.rpe = property(_parsed_set_line_rpe)
 
 
 @dataclass(frozen=True)

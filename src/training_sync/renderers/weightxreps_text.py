@@ -15,6 +15,7 @@ from training_sync.domain.training import (
 DISTANCE_UNIT_KILOMETERS = "km"
 _DURATION_PREFIX = "@ Duration: "
 _COMMENT_PREFIX = "~comment~"
+_COMMENT_FIELD = "~c~"
 _DISTANCE_PATTERN = re.compile(r"^(?P<distance>\d+(?:\.\d+)?)\s*(?P<unit>km)$")
 
 
@@ -67,13 +68,19 @@ def _render_strength_set_line(set_line: ParsedSetLine) -> str:
     weight = "BW" if set_line.uses_bodyweight else f"{set_line.weight_kg:g}kg"
     reps = ", ".join(str(rep) for rep in set_line.reps)
     comment = set_line.comment
-    if comment and (
-        re.search(r"@(?:[ \t]*[0-9]+(?:\+)?[ \t]+(?:rir|rpe)|[ \t]*warmup)\s*$", comment, re.IGNORECASE)
-        or comment.startswith(_COMMENT_PREFIX)
-    ):
+    encoded_comment = bool(
+        comment
+        and (
+            re.search(r"@(?:[ \t]*[0-9]+(?:\.[0-9]+)?(?:\+)?[ \t]+(?:rir|rpe)|[ \t]*warmup)\s*$", comment, re.IGNORECASE)
+            or re.search(r"@[0-9]+,[0-9]+[ \t]+rir\s*$", comment, re.IGNORECASE)
+            or comment.startswith(_COMMENT_PREFIX)
+        )
+    )
+    if encoded_comment:
         encoded = base64.urlsafe_b64encode(comment.encode("utf-8")).decode("ascii").rstrip("=")
-        comment = _COMMENT_PREFIX + encoded
-    suffix = f" {comment}" if comment else ""
+        suffix = _COMMENT_FIELD + encoded
+    else:
+        suffix = f" {comment}" if comment else ""
     stored_effort = set_line.effort or set_line.row_effort
     if stored_effort is not None and stored_effort.metric == "rpe":
         suffix += f" @{stored_effort.value:g} rpe"
@@ -197,6 +204,21 @@ def _parse_set_line(line: str) -> ParsedSetLine:
     if len(parts) != 2:
         raise ValueError(f"Unsupported set line: {line}")
     weight_part, reps_part = parts
+    encoded_comment = None
+    comment_field = re.match(
+        r"^(?P<reps>[+-]?\d+(?:\s*,\s*[+-]?\d+)*)~c~(?P<value>[A-Za-z0-9_-]*)(?:\s+(?P<tail>.*))?$",
+        reps_part,
+    )
+    if comment_field:
+        try:
+            encoded_comment = base64.urlsafe_b64decode(
+                comment_field.group("value") + "=" * (-len(comment_field.group("value")) % 4)
+            ).decode("utf-8")
+        except (ValueError, UnicodeDecodeError) as error:
+            raise ValueError("Malformed encoded comment") from error
+        reps_part = comment_field.group("reps")
+        if comment_field.group("tail"):
+            reps_part += " " + comment_field.group("tail")
     suffix_parts = reps_part.split("@")
     terminal_start = None
     if len(suffix_parts) > 1 and _is_terminal_marker(
@@ -233,6 +255,10 @@ def _parse_set_line(line: str) -> ParsedSetLine:
     if not reps_match:
         raise ValueError(f"Unsupported set line: {line}")
     reps_text, comment = reps_match.group(1), reps_match.group(2)
+    if encoded_comment is not None:
+        if comment is not None:
+            raise ValueError("Encoded comment field cannot be combined with a raw comment")
+        comment = encoded_comment
     if comment and comment.lstrip().startswith(","):
         raise ValueError(f"Unsupported set line: {line}")
     reps = tuple(int(rep.strip()) for rep in reps_text.split(","))
@@ -242,12 +268,6 @@ def _parse_set_line(line: str) -> ParsedSetLine:
             row_effort, effort = effort, None
         else:
             raise ValueError("Effort or warm-up is not supported on a consolidated set line")
-    if comment and comment.startswith(_COMMENT_PREFIX):
-        encoded = comment.removeprefix(_COMMENT_PREFIX)
-        try:
-            comment = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode("utf-8")
-        except (ValueError, UnicodeDecodeError) as error:
-            raise ValueError("Malformed encoded comment") from error
     args = {"reps": reps, "comment": comment, "effort": effort, "row_effort": row_effort, "role": role}
     if weight_part.upper() == "BW":
         return ParsedSetLine(weight_kg=0.0, uses_bodyweight=True, **args)
