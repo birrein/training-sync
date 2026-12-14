@@ -240,6 +240,28 @@ def test_rendered_supported_aliases_round_trip_to_canonical_preview_rows_and_ski
     assert "@ Duration: 00:30:00.0" in rendered
 
 
+def test_preview_reports_absolute_note_line_for_invalid_set_marker(tmp_path):
+    vault = tmp_path / "vault"
+    daily = vault / "daily/2026/01-January/2026-01-01-Thursday.md"
+    daily.parent.mkdir(parents=True)
+    daily.write_text(
+        """# Synthetic
+
+## 🏃 Training
+```text
+2026-01-01
+
+#Synthetic Lift
+20kg x 5 @1000 rir
+```
+""",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="note line 8"):
+        load_weightxreps_day_from_vault(vault, "2026-01-01")
+
+
 def test_preview_weightxreps_day_requires_exercise_resolution_before_new_exercise(tmp_path):
     vault = tmp_path / "vault"
     daily = vault / "daily/2026/06-June/2026-06-19-Friday.md"

@@ -38,7 +38,19 @@ The system SHALL preserve ordered exercises and sets, set role, repetitions, and
 - **THEN** the canonical strength session preserves their order and distinct load and set roles without inventing kilograms for non-mass work
 
 ### Requirement: Preserve effort at its observed scope
-The system MUST represent RIR or RPE at set, exercise, or session scope with provenance and MUST NOT silently expand an observation to a more granular scope.
+The system MUST represent RIR or RPE at set, exercise, or session scope with provenance and MUST NOT silently expand an observation to a more granular scope. A parsed physical set MUST store at most one tagged effort value (exact RIR, lower-bound RIR, or historical exact RPE); absence MUST remain distinct from RIR 0. The legacy `ParsedSetLine.rpe` constructor argument and read accessor MUST map to that same canonical effort value, not a second stored field. A completed set's role MUST remain unknown unless explicitly marked `@warmup`; warm-up MUST be effort-free.
+
+#### Scenario: RIR and warm-up annotations are parsed per physical set
+- **WHEN** a daily strength line ends in `@0 rir`, `@4+ rir`, historical RPE, or `@warmup`
+- **THEN** the parser attaches the tagged effort or explicit role to that physical set and round-trips it without expanding effort to neighboring sets
+
+#### Scenario: Contradictory or malformed terminal markers are rejected
+- **WHEN** a set line contains multiple terminal markers, malformed RIR syntax, or RIR outside 0–999
+- **THEN** parsing fails with exercise, physical-set, and note-line context before a preview can produce destination rows
+
+#### Scenario: Consolidated legacy rows remain unmarked
+- **WHEN** a legacy row consolidates multiple physical repetitions without effort or role
+- **THEN** the parser preserves its order and multiplicity; an effort- or warm-up-marked consolidated row is rejected
 
 #### Scenario: Exercise-level RIR is supplied
 - **WHEN** the user reports `chin-up RIR 1` for the exercise but not for each set

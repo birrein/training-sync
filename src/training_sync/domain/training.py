@@ -103,16 +103,78 @@ class StrengthWorkoutImport:
 # These retain the existing Weight x Reps grammar shape while their ownership
 # moves out of the renderer.  The renderer re-exports them for compatibility.
 @dataclass(frozen=True)
+class SetEffort:
+    """One typed, set-attached effort observation."""
+
+    metric: str
+    kind: str
+    value: float
+
+    def __post_init__(self) -> None:
+        if self.metric not in {"rir", "rpe"}:
+            raise ValueError("Set effort metric must be rir or rpe")
+        if self.kind not in {"exact", "lower_bound"}:
+            raise ValueError("Set effort kind must be exact or lower_bound")
+        if self.metric == "rpe" and self.kind != "exact":
+            raise ValueError("Historical RPE must be an exact value")
+        if self.metric == "rir" and (
+            not float(self.value).is_integer() or not 0 <= self.value <= 999
+        ):
+            raise ValueError("RIR must be a whole number between 0 and 999")
+
+
+@dataclass(frozen=True, init=False)
 class ParsedSetLine:
-    weight_kg: float = 0.0
-    reps: tuple[int, ...] = ()
-    uses_bodyweight: bool = False
-    set_type: int = 0
-    duration_ms: int | None = None
-    distance: float | None = None
-    distance_unit: str | None = None
-    comment: str | None = None
-    rpe: float | None = None
+    weight_kg: float
+    reps: tuple[int, ...]
+    uses_bodyweight: bool
+    set_type: int
+    duration_ms: int | None
+    distance: float | None
+    distance_unit: str | None
+    comment: str | None
+    effort: SetEffort | None
+    role: str | None
+
+    def __init__(
+        self,
+        weight_kg: float = 0.0,
+        reps: tuple[int, ...] = (),
+        uses_bodyweight: bool = False,
+        set_type: int = 0,
+        duration_ms: int | None = None,
+        distance: float | None = None,
+        distance_unit: str | None = None,
+        comment: str | None = None,
+        rpe: float | None = None,
+        *,
+        effort: SetEffort | None = None,
+        role: str | None = None,
+    ) -> None:
+        if rpe is not None and effort is not None:
+            raise ValueError("Specify either legacy rpe or canonical effort, not both")
+        if role not in {None, "warmup"}:
+            raise ValueError("Completed set role must be warmup or unknown")
+        canonical_effort = effort or (
+            SetEffort(metric="rpe", kind="exact", value=rpe) if rpe is not None else None
+        )
+        if role == "warmup" and canonical_effort is not None:
+            raise ValueError("Warm-up sets cannot carry effort")
+        object.__setattr__(self, "weight_kg", weight_kg)
+        object.__setattr__(self, "reps", reps)
+        object.__setattr__(self, "uses_bodyweight", uses_bodyweight)
+        object.__setattr__(self, "set_type", set_type)
+        object.__setattr__(self, "duration_ms", duration_ms)
+        object.__setattr__(self, "distance", distance)
+        object.__setattr__(self, "distance_unit", distance_unit)
+        object.__setattr__(self, "comment", comment)
+        object.__setattr__(self, "effort", canonical_effort)
+        object.__setattr__(self, "role", role)
+
+    @property
+    def rpe(self) -> float | None:
+        """Compatibility view for historical callers; effort is stored once."""
+        return self.effort.value if self.effort and self.effort.metric == "rpe" else None
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,120 @@
+from pathlib import Path
+
+import pytest
+
+from training_sync.domain.training import ParsedSetLine
+from training_sync.renderers.weightxreps_text import (
+    parse_weightxreps_text,
+    render_strength_text,
+)
+
+FIXTURE = Path(__file__).parent / "fixtures/strength-set-effort-anonymized.md"
+
+
+def _parse(line: str):
+    return parse_weightxreps_text(f"2026-01-01\n\n#Synthetic Lift\n{line}\n")
+
+
+def test_anonymized_fixture_counts_explicit_roles_and_individual_effort():
+    day = parse_weightxreps_text(FIXTURE.read_text(encoding="utf-8"))
+    sets = [set_line for exercise in day.exercises for set_line in exercise.sets]
+    warmups = [set_line for set_line in sets if set_line.role == "warmup"]
+    effective = [set_line for set_line in sets if set_line.role != "warmup"]
+    rir = [set_line for set_line in effective if set_line.effort and set_line.effort.metric == "rir"]
+    exact = [set_line for set_line in rir if set_line.effort.kind == "exact"]
+    bounds = [set_line for set_line in rir if set_line.effort.kind == "lower_bound"]
+
+    assert len(day.exercises) == 7
+    assert len(sets) == 20
+    assert len(warmups) == 2
+    assert len(effective) == 18
+    assert len(rir) == 18
+    assert len(exact) == 17
+    assert len(bounds) == 1
+    assert sets[0].role == "warmup" and sets[0].effort is None
+    assert effective[0].effort.value == 0
+    assert bounds[0].effort.value == 4
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        "@ 1 rir @warmup",
+        "@warmup @1 rir",
+        "@1 rir @2 rpe",
+        "@1 rir @2 rir",
+        "@warmup @warmup",
+        "@-1 rir",
+        "@2.5 rir",
+        "@1e2 rir",
+        "@١ rir",
+        "@1000 rir",
+    ],
+)
+def test_invalid_or_contradictory_terminal_markers_have_context(annotation):
+    with pytest.raises(ValueError) as exc:
+        _parse(f"20kg x 5 {annotation}")
+    message = str(exc.value)
+    assert "Synthetic Lift" in message
+    assert "set 1" in message
+    assert "line 4" in message
+    assert "@0 rir" in message and "@warmup" in message
+
+
+@pytest.mark.parametrize(
+    ("annotation", "metric", "kind", "value", "role"),
+    [
+        ("@0 rir", "rir", "exact", 0, None),
+        ("@ 1 rir", "rir", "exact", 1, None),
+        ("@4+ rir", "rir", "lower_bound", 4, None),
+        ("@999 RIR", "rir", "exact", 999, None),
+        ("@\t1\tRiR", "rir", "exact", 1, None),
+        ("@warmup", None, None, None, "warmup"),
+    ],
+)
+def test_valid_rir_and_role_boundaries_round_trip(annotation, metric, kind, value, role):
+    day = _parse(f"BW x 5 {annotation}")
+    set_line = day.exercises[0].sets[0]
+    assert set_line.role == role
+    if metric is None:
+        assert set_line.effort is None
+    else:
+        assert (set_line.effort.metric, set_line.effort.kind, set_line.effort.value) == (
+            metric,
+            kind,
+            value,
+        )
+    assert parse_weightxreps_text(render_strength_text(day)) == day
+
+
+def test_legacy_rpe_decimal_constructors_and_property_share_canonical_effort():
+    legacy = ParsedSetLine(weight_kg=20, reps=(5,), rpe=8.5)
+    assert legacy.rpe == 8.5
+    assert legacy.effort.metric == "rpe"
+    assert ParsedSetLine(weight_kg=20, reps=(5,), effort=legacy.effort).rpe == 8.5
+    parsed = _parse("20kg x 5 @8.5 rpe")
+    assert parsed.exercises[0].sets[0].effort.value == 8.5
+    assert "@8.5 rpe" in render_strength_text(parsed)
+
+
+def test_legacy_comments_and_unmarked_or_consolidated_sets_are_preserved():
+    day = parse_weightxreps_text(
+        "2026-01-01\n\n#Synthetic Lift\n20kg x 5, 5\n20kg x 5 note @ effort\n"
+    )
+    assert day.exercises[0].sets[0].reps == (5, 5)
+    assert day.exercises[0].sets[0].effort is None
+    assert day.exercises[0].sets[1].comment == "note @ effort"
+    assert parse_weightxreps_text(render_strength_text(day)) == day
+
+
+def test_unmarked_sets_remain_unknown_regardless_of_relative_load():
+    day = parse_weightxreps_text(
+        "2026-01-01\n\n#Synthetic Lift\n10kg x 5\n30kg x 5\n"
+    )
+    assert [set_line.role for set_line in day.exercises[0].sets] == [None, None]
+    assert [set_line.effort for set_line in day.exercises[0].sets] == [None, None]
+
+
+def test_effort_is_rejected_on_consolidated_legacy_row():
+    with pytest.raises(ValueError, match="consolidated"):
+        _parse("20kg x 5, 5 @1 rir")
