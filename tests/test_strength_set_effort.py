@@ -398,6 +398,69 @@ def test_spaced_legacy_comments_decode_only_with_explicit_opt_in(token, decoded)
     assert line.effort is None and line.role is None
 
 
+@pytest.mark.parametrize(
+    ("line", "comment", "effort", "role"),
+    [
+        (
+            "20kg x 5 ~comment~QDQgcmly @3 rir",
+            "@4 rir",
+            SetEffort("rir", "exact", 3),
+            None,
+        ),
+        (
+            "20kg x 5 ~comment~QDQgcmly",
+            "@4 rir",
+            None,
+            None,
+        ),
+        (
+            "20kg x 5 ~comment~QHdhcm11cA @warmup",
+            "@warmup",
+            None,
+            "warmup",
+        ),
+        (
+            "20kg x 5, 5 ~comment~QDguNSBycGU @8.5 rpe",
+            "@8.5 rpe",
+            None,
+            None,
+        ),
+    ],
+)
+def test_opted_in_legacy_comments_decode_after_terminal_marker(
+    line, comment, effort, role
+):
+    text = f"2026-01-01\n\n#Lift\n{line}"
+    parsed = parse_weightxreps_text(text, decode_legacy_comments=True)
+    set_line = parsed.exercises[0].sets[0]
+    assert set_line.comment == comment
+    assert set_line.effort == effort
+    assert set_line.role == role
+    if "," in line:
+        assert set_line.row_effort == SetEffort("rpe", "exact", 8.5)
+    default_line = parse_weightxreps_text(text).exercises[0].sets[0]
+    assert default_line.comment == "~comment~" + line.split("~comment~", 1)[1].split(" @", 1)[0]
+    assert default_line.role == role
+    if effort is not None and effort.metric == "rir":
+        assert default_line.effort == effort
+
+
+def test_malformed_opted_in_legacy_comment_with_terminal_marker_has_context():
+    with pytest.raises(ValueError) as exc:
+        parse_weightxreps_text(
+            """2026-01-01
+
+#Lift
+20kg x 5 ~comment~%%% @3 rir""",
+            decode_legacy_comments=True,
+        )
+    assert str(exc.value) == (
+        "Exercise 'Lift', set 1, note line 4: Malformed legacy encoded comment. "
+        "Expected weight x reps with @0 rir, @ 1 rir, @4+ rir, "
+        "@N rpe, or @warmup"
+    )
+
+
 def test_malformed_opted_in_legacy_comment_has_bounded_context():
     with pytest.raises(ValueError) as exc:
         parse_weightxreps_text(
@@ -407,4 +470,28 @@ def test_malformed_opted_in_legacy_comment_has_bounded_context():
 20kg x 5 ~comment~%%%""",
             decode_legacy_comments=True,
         )
-    assert str(exc.value).startswith("Exercise 'Lift', set 1, note line 4:")
+    assert str(exc.value) == (
+        "Exercise 'Lift', set 1, note line 4: Malformed legacy encoded comment. "
+        "Expected weight x reps with @0 rir, @ 1 rir, @4+ rir, "
+        "@N rpe, or @warmup"
+    )
+
+
+def test_contradictory_terminal_markers_report_exact_diagnostic():
+    with pytest.raises(ValueError) as exc:
+        _parse("20kg x 5 @1 rir @2 rpe")
+    assert str(exc.value) == (
+        "Exercise 'Synthetic Lift', set 1, note line 4: A set may have only one "
+        "terminal effort or role marker. Expected weight x reps with @0 rir, "
+        "@ 1 rir, @4+ rir, @N rpe, or @warmup"
+    )
+
+
+def test_malformed_repetitions_report_exact_diagnostic():
+    with pytest.raises(ValueError) as exc:
+        _parse("20kg x 5,")
+    assert str(exc.value) == (
+        "Exercise 'Synthetic Lift', set 1, note line 4: Unsupported set line: "
+        "20kg x 5,. Expected weight x reps with @0 rir, @ 1 rir, @4+ rir, "
+        "@N rpe, or @warmup"
+    )

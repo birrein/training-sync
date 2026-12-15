@@ -244,33 +244,6 @@ def _parse_set_line(line: str, *, decode_legacy_comments: bool = False) -> Parse
         reps_part = comment_field.group("reps")
         if comment_field.group("tail"):
             reps_part += " " + comment_field.group("tail")
-    legacy_comment = re.match(
-        r"^(?P<reps>[+-]?\d+(?:\s*,\s*[+-]?\d+)*)\s+~comment~(?P<value>.*)$",
-        reps_part,
-    )
-    decoded_legacy_comment = None
-    if legacy_comment:
-        raw_value = legacy_comment.group("value")
-        if decode_legacy_comments:
-            try:
-                if not re.fullmatch(r"[A-Za-z0-9_-]+", raw_value):
-                    raise ValueError
-                decoded_legacy_comment = base64.b64decode(
-                    raw_value + "=" * (-len(raw_value) % 4), altchars=b"-_", validate=True
-                ).decode("utf-8")
-            except (ValueError, UnicodeDecodeError) as error:
-                raise ValueError("Malformed legacy encoded comment") from error
-        else:
-            try:
-                decoded = base64.b64decode(
-                    raw_value + "=" * (-len(raw_value) % 4), altchars=b"-_", validate=True
-                ).decode("utf-8")
-            except (ValueError, UnicodeDecodeError):
-                decoded = ""
-            if decoded.startswith("@") and _is_terminal_marker(decoded[1:], preceding=" "):
-                decoded_legacy_comment = f"~comment~{raw_value}"
-        if decoded_legacy_comment is not None:
-            reps_part = legacy_comment.group("reps")
     suffix_parts = reps_part.split("@")
     terminal_start = None
     if len(suffix_parts) > 1 and _is_terminal_marker(
@@ -300,6 +273,32 @@ def _parse_set_line(line: str, *, decode_legacy_comments: bool = False) -> Parse
             raise ValueError("Malformed RIR decimal; use a whole-number RIR")
         reps_and_comment = reps_part
 
+    legacy_comment = re.match(
+        r"^(?P<reps>[+-]?\d+(?:\s*,\s*[+-]?\d+)*)\s+~comment~(?P<value>.*)$",
+        reps_and_comment,
+    )
+    decoded_legacy_comment = None
+    if legacy_comment:
+        raw_value = legacy_comment.group("value")
+        if decode_legacy_comments:
+            try:
+                if not re.fullmatch(r"[A-Za-z0-9_-]+", raw_value):
+                    raise ValueError
+                decoded_legacy_comment = base64.b64decode(
+                    raw_value + "=" * (-len(raw_value) % 4), altchars=b"-_", validate=True
+                ).decode("utf-8")
+            except (ValueError, UnicodeDecodeError) as error:
+                raise ValueError("Malformed legacy encoded comment") from error
+        else:
+            try:
+                decoded = base64.b64decode(
+                    raw_value + "=" * (-len(raw_value) % 4), altchars=b"-_", validate=True
+                ).decode("utf-8")
+            except (ValueError, UnicodeDecodeError):
+                decoded = ""
+            if decoded.startswith("@") and _is_terminal_marker(decoded[1:], preceding=" "):
+                decoded_legacy_comment = f"~comment~{raw_value}"
+
     reps_match = re.fullmatch(
         r"([+-]?\d+(?:\s*,\s*[+-]?\d+)*)(?:\s+(.*))?",
         reps_and_comment,
@@ -314,8 +313,6 @@ def _parse_set_line(line: str, *, decode_legacy_comments: bool = False) -> Parse
             raise ValueError("Encoded comment field cannot be combined with a raw comment")
         comment = encoded_comment
     elif decoded_legacy_comment is not None:
-        if comment is not None:
-            raise ValueError("Legacy encoded comment cannot be combined with a raw comment")
         comment = decoded_legacy_comment
     reps = tuple(int(rep.strip()) for rep in reps_text.split(","))
     row_effort = None

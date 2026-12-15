@@ -331,7 +331,7 @@ def test_preview_preserves_ambiguous_legacy_comment_without_writing(tmp_path):
 2026-01-01
 
 #Synthetic Lift
-20kg x 5 ~comment~QDQgcmly
+20kg x 5 ~comment~QDQgcmly @3 rir
 ```
 """
     daily.write_text(content, encoding="utf-8")
@@ -339,8 +339,10 @@ def test_preview_preserves_ambiguous_legacy_comment_without_writing(tmp_path):
 
     loaded = load_weightxreps_day_from_vault(vault, "2026-01-01")
 
-    assert loaded.exercises[0].sets[0].comment == "~comment~QDQgcmly"
-    assert loaded.exercises[0].sets[0].effort is None
+    line = loaded.exercises[0].sets[0]
+    assert line.comment == "~comment~QDQgcmly"
+    assert line.effort.metric == "rir" and line.effort.value == 3
+    assert line.role is None
     assert daily.read_bytes() == original
 
 
