@@ -343,6 +343,40 @@ def test_verify_day_accepts_exact_strength_duration_and_distance_blocks():
     assert client.verify_day("2026-06-20", _expected_rows()) is None
 
 
+def test_verify_day_compares_physical_sets_across_equivalent_consolidation():
+    expected_rows = [
+        {"on": "2026-06-20"},
+        {"eid": 10, "erows": [{"w": {"v": 20, "lb": 0}, "r": 5, "s": 2, "type": 0, "rpe": 8.5}]},
+    ]
+    observed = [{
+        "__typename": "JEditorEBlock", "e": 10,
+        "sets": [
+            {"v": 20, "r": 5, "s": 1, "rpe": 8.5, "type": 0},
+            {"v": 20, "r": 5, "s": 1, "rpe": 8.5, "type": 0},
+        ],
+    }]
+    assert _verification_client(observed).verify_day("2026-06-20", expected_rows) is None
+
+
+def test_verify_day_detects_per_set_effort_readback_mismatch():
+    expected_rows = [
+        {"on": "2026-06-20"},
+        {"eid": 10, "erows": [
+            {"w": {"v": 20, "lb": 0}, "r": 5, "s": 1, "type": 0, "rpe": 8},
+            {"w": {"v": 20, "lb": 0}, "r": 5, "s": 1, "type": 0, "rpe": 7},
+        ]},
+    ]
+    observed = [{
+        "__typename": "JEditorEBlock", "e": 10,
+        "sets": [
+            {"v": 20, "r": 5, "s": 1, "rpe": 8, "type": 0},
+            {"v": 20, "r": 5, "s": 1, "rpe": 0, "type": 0},
+        ],
+    }]
+    with pytest.raises(VerificationMismatch):
+        _verification_client(observed).verify_day("2026-06-20", expected_rows)
+
+
 def test_verify_day_accepts_strength_defaults_omitted_by_api():
     expected_rows = [
         {"on": "2026-06-20"},

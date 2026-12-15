@@ -367,10 +367,18 @@ def test_preview_keeps_grouped_legacy_rpe_row_scoped_without_writing(tmp_path):
     line = loaded.exercises[0].sets[0]
     assert line.reps == (5, 5)
     assert line.effort is None and line.row_effort.value == 8.5
-    with pytest.raises(ValueError, match="single final set"):
-        preview_weightxreps_day_from_vault(
-            vault, "2026-01-01", exercise_ids={"Synthetic Lift": 10}
-        )
+    diagnostics = []
+    rows = preview_weightxreps_day_from_vault(
+        vault, "2026-01-01", exercise_ids={"Synthetic Lift": 10}, diagnostics=diagnostics
+    )
+    assert rows[-1]["erows"] == [
+        {"w": {"v": 20.0, "lb": 0}, "r": 5, "s": 1, "type": 0},
+        {"w": {"v": 20.0, "lb": 0}, "r": 5, "s": 1, "type": 0},
+    ]
+    assert diagnostics == [
+        "Synthetic Lift set 1: omitted (historical RPE is row-scoped, not attributable to a physical set)",
+        "Synthetic Lift set 2: omitted (historical RPE is row-scoped, not attributable to a physical set)",
+    ]
     assert daily.read_bytes() == original
 
 

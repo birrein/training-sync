@@ -640,15 +640,19 @@ def preview_weightxreps_day(date: str) -> None:
 
     client = build_weightxreps_client(tokens, token_path)
     try:
+        diagnostics: list[str] = []
         rows = preview_weightxreps_day_from_vault(
             configured_vault_root,
             date,
             exercise_ids=client.exercise_ids(date),
             exercise_mappings=load_exercise_mappings(weightxreps_exercise_mapping_path()),
+            diagnostics=diagnostics,
         )
     except ExerciseResolutionRequired as exc:
         _exit_with_resolution_payload(exc)
     print(json.dumps(rows, ensure_ascii=False, indent=2))
+    for diagnostic in diagnostics:
+        print(diagnostic, file=sys.stderr)
 
 
 def sync_day_cli(date: str, yes: bool) -> None:
@@ -693,6 +697,7 @@ def push_weightxreps_day_cli(date: str, yes: bool, user_id: int | None = None) -
             sys.exit(str(exc))
 
     client = build_weightxreps_client(tokens, token_path)
+    diagnostics: list[str] = []
     try:
         result = push_weightxreps_day(
             configured_vault_root,
@@ -702,6 +707,7 @@ def push_weightxreps_day_cli(date: str, yes: bool, user_id: int | None = None) -
             yes=yes,
             exercise_mappings=load_exercise_mappings(weightxreps_exercise_mapping_path()),
             user_id=user_id,
+            diagnostics=diagnostics,
         )
     except ExerciseResolutionRequired as exc:
         _exit_with_resolution_payload(exc)
@@ -709,6 +715,8 @@ def push_weightxreps_day_cli(date: str, yes: bool, user_id: int | None = None) -
         "status": result,
         "weightxreps_url": _weightxreps_url(client, date),
     }))
+    for diagnostic in diagnostics:
+        print(diagnostic, file=sys.stderr)
 
 
 def _weightxreps_url(client, date: str) -> str | None:

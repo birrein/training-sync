@@ -432,6 +432,15 @@ Preview a day:
 training-sync weightxreps preview 2026-06-19
 ```
 
+The preview keeps its JSON rows on stdout and writes per-physical-set effort
+accounting to stderr. Exact RIR converts to WxR RPE (`10 - RIR`) only when the
+result is in the provider's exact 1–10 half-step range; compatible set RPE is
+retained. Missing, lower-bound, nonrepresentable, warm-up, and historical
+consolidated row-scoped RPE are never assigned to a physical set. Effort-bearing
+rows remain single sets; ordered unmarked equivalent sets may be consolidated.
+Push uses the same projection, reports the same accounting on stderr, and
+verifies normalized read-back including set order, multiplicity, and per-set RPE.
+
 Push a day, replacing existing Weight x Reps content only when confirmed:
 
 ```bash

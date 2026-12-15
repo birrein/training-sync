@@ -9,6 +9,7 @@ from training_sync.renderers.weightxreps_text import (
     ParsedSetLine,
     ParsedTrainingDay,
 )
+from training_sync.weightxreps.effort_projection import project_effort
 
 WEIGHT_X_REPS_SET_TYPE = 0
 
@@ -16,8 +17,11 @@ WEIGHT_X_REPS_SET_TYPE = 0
 def build_jeditor_rows(
     day: ParsedTrainingDay,
     exercise_ids: dict[str, int | None],
+    diagnostics: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    _validate_strength_semantics(day)
+    projections = project_effort(day)
+    if diagnostics is not None:
+        diagnostics.extend(line for result in projections.values() for line in result.diagnostics)
     rows: list[dict[str, Any]] = []
     if day.body_weight_kg is not None:
         rows.append({"bw": day.body_weight_kg, "lb": 0})
@@ -37,10 +41,10 @@ def build_jeditor_rows(
         else:
             exercise_row = {"eid": exercise_id}
 
-        exercise_row["erows"] = [
-            _set_line_to_erow(set_line)
-            for set_line in exercise.sets
-        ]
+        if exercise.sets and all(line.set_type == WEIGHT_X_REPS_SET_TYPE for line in exercise.sets):
+            exercise_row["erows"] = projections[exercise.name].rows
+        else:
+            exercise_row["erows"] = [_set_line_to_erow(set_line) for set_line in exercise.sets]
         rows.append(exercise_row)
     return rows
 
@@ -55,11 +59,6 @@ def _set_line_to_erow(set_line: ParsedSetLine) -> dict[str, Any]:
             "different repetition counts must use one line per physical set; "
             "do not consolidate them"
         )
-    if len(set_line.reps) > 1 and set_line.rpe is not None:
-        raise ValueError(
-            "RPE must be attached to a single final set, not a consolidated line"
-        )
-
     reps, sets = next(iter(reps_counts.items()))
     row = {
         "w": _weight_payload(set_line),
@@ -102,23 +101,3 @@ def _weight_payload(set_line: ParsedSetLine) -> dict[str, Any]:
     if set_line.uses_bodyweight:
         payload["usebw"] = 1
     return payload
-
-
-def _validate_strength_semantics(day: ParsedTrainingDay) -> None:
-    for exercise in day.exercises:
-        if not exercise.sets or not all(set_line.set_type == WEIGHT_X_REPS_SET_TYPE for set_line in exercise.sets):
-            continue
-
-        effort_indexes = [
-            index
-            for index, set_line in enumerate(exercise.sets)
-            if set_line.rpe is not None
-        ]
-        if effort_indexes and effort_indexes != [len(exercise.sets) - 1]:
-            raise ValueError(
-                f"RPE for {exercise.name} must be attached to the final set"
-            )
-        if effort_indexes and len(exercise.sets[-1].reps) != 1:
-            raise ValueError(
-                f"RPE for {exercise.name} must be attached to a single final set"
-            )

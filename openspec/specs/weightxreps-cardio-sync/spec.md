@@ -89,7 +89,7 @@ The system MUST require `--yes` before replacing a Weight x Reps day that alread
 
 ### Requirement: Verify structured remote fields by read-back
 
-The system MUST read the saved day back and compare exercise identity and every expected set's `type`, `t`, `d`, and `dunit` before reporting success.
+The system MUST read the saved day back and compare exercise identity, physical strength-set multiplicity/order and per-set RPE, plus every expected set's `type`, `t`, `d`, and `dunit`, before reporting success. Equivalent same-count strength consolidation and split rows compare equal after physical expansion. Missing/null/zero RPE is normalized as absence only at the provider boundary.
 
 #### Scenario: Structured read-back matches
 - **WHEN** the observed saved exercise and structured fields equal the expected full-day payload
@@ -125,32 +125,39 @@ write.
 - **THEN** serialization fails with an explicit different-repetition error
 - **AND** it does not generate an `Unconsolidated reps` row
 
-### Requirement: Associate effort with the final physical set
+### Requirement: Project effort by physical set
 
-The system MUST attach an exercise's RIR/RPE-derived effort value only to the
-final physical set. The final set line MUST represent exactly one physical set,
-and the system MUST reject effort annotations placed on an earlier or
-consolidated line.
+The system MUST build the provider projection from ordered physical sets and
+project each compatible exact set effort only onto its corresponding WxR row.
+Exact RIR converts to `10 - RIR` only when the result is exactly within 1–10 in
+half-step increments. Compatible exact historical set RPE is retained. Missing,
+lower-bound, out-of-range, off-step, warm-up and historical row-scoped RPE
+values MUST NOT be invented or assigned to physical sets. Effort-bearing rows
+MUST use `s: 1`; physical order and multiplicity MUST be preserved. Equivalent
+adjacent unmarked sets may remain consolidated, while incompatible or
+nonrepresentable sets remain correctly ordered without fabricated comments.
 
-#### Scenario: Final single set receives RPE
+#### Scenario: Repeated physical sets retain distinct effort
 
-- **WHEN** an exercise has several physical sets and its RIR/RPE observation is
-  represented on the final one-repetition set line
-- **THEN** the generated Weight x Reps payload contains `rpe` only on that
-  final row
-- **AND** earlier rows do not contain `rpe`
+- **WHEN** an exercise has multiple physical sets with different compatible
+  exact RIR or set-scoped historical RPE values
+- **THEN** the projection contains one ordered `s: 1` row for each effort-bearing
+  physical set with its corresponding RPE
+- **AND** effort is not restricted to the final set
 
-#### Scenario: Non-final effort annotation is rejected
+#### Scenario: Nonrepresentable and unmarked sets remain present
 
-- **WHEN** an exercise has RPE/RIR-derived effort on a set line before its
-  final physical set
-- **THEN** serialization fails with an error requiring the final set
+- **WHEN** a physical set has missing, lower-bound, out-of-range or off-step
+  effort, or has explicit warm-up role
+- **THEN** the set remains in ordered provider output without invented RPE
+- **AND** preview explains whether effort is missing or why it is omitted
 
-#### Scenario: Consolidated effort annotation is rejected
+#### Scenario: Historical grouped RPE remains row-scoped
 
-- **WHEN** an exercise has RPE/RIR-derived effort on a line representing more
-  than one physical set
-- **THEN** serialization fails with an error requiring a single final set
+- **WHEN** a consolidated legacy row carries historical RPE
+- **THEN** its physical sets remain in the projection without attributed RPE
+- **AND** preview identifies that the historical value cannot be assigned to a
+  physical set
 
 ### Requirement: Report the verified Weight x Reps journal URL
 

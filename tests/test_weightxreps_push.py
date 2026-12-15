@@ -90,6 +90,42 @@ def test_push_weightxreps_day_writes_rows_when_remote_day_is_empty(tmp_path):
     assert client.saved_rows[0] == {"bw": 71.4, "lb": 0}
 
 
+def test_push_uses_previewed_effort_projection_for_save_and_readback(tmp_path):
+    vault = tmp_path / "vault"
+    daily = vault / "daily/2026/06-June/2026-06-19-Friday.md"
+    daily.parent.mkdir(parents=True)
+    daily.write_text(
+        """# Friday
+
+## 🏃 Training
+```text
+2026-06-19
+#Chin Up
+BW x 5 @2 rir
+BW x 5 @4+ rir
+BW x 5 @warmup
+```
+""",
+        encoding="utf-8",
+    )
+    client = FakeWeightxRepsClient(existing=False)
+    diagnostics = []
+    push_weightxreps_day(
+        vault, "2026-06-19", client, {"Chin Up": 10}, yes=False,
+        diagnostics=diagnostics,
+    )
+    expected = [{"eid": 10, "erows": [
+        {"w": {"v": 0.0, "lb": 0, "usebw": 1}, "r": 5, "s": 1, "type": 0, "rpe": 8.0},
+        {"w": {"v": 0.0, "lb": 0, "usebw": 1}, "r": 5, "s": 1, "type": 0},
+        {"w": {"v": 0.0, "lb": 0, "usebw": 1}, "r": 5, "s": 1, "type": 0},
+    ]}]
+    assert client.saved_rows[1:] == expected
+    assert client.verify_calls == [("2026-06-19", client.saved_rows)]
+    assert "converted exact RIR 2 to RPE 8" in diagnostics[0]
+    assert "lower-bound" in diagnostics[1]
+    assert "warm-up" in diagnostics[2]
+
+
 def test_push_weightxreps_day_treats_normal_verification_return_as_success(tmp_path):
     vault = tmp_path / "vault"
     _write_daily(vault)

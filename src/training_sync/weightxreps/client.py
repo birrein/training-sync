@@ -231,8 +231,9 @@ def _normalize_expected_blocks(rows: list[dict[str, Any]]) -> list[dict[str, Any
                 {
                     "eid": row["eid"],
                     "sets": [
-                        _normalize_expected_set(set_row)
+                        physical
                         for set_row in row.get("erows") or []
+                        for physical in _expand_normalized_set(_normalize_expected_set(set_row))
                     ],
                 }
             )
@@ -282,8 +283,9 @@ def _normalize_observed_blocks(day: dict[str, Any] | None) -> list[dict[str, Any
                 {
                     "eid": token.get("e"),
                     "sets": [
-                        _normalize_observed_set(set_row)
+                        physical
                         for set_row in token.get("sets") or []
+                        for physical in _expand_normalized_set(_normalize_observed_set(set_row))
                     ],
                 }
             )
@@ -310,6 +312,15 @@ def _normalize_observed_set(set_row: dict[str, Any]) -> dict[str, Any]:
         "dunit": set_row.get("dunit"),
         "c": _empty_comment_default(set_row.get("c")),
     }
+
+
+def _expand_normalized_set(set_row: dict[str, Any]) -> list[dict[str, Any]]:
+    if set_row.get("type") != 0:
+        return [set_row]
+    count = set_row.get("s")
+    if not isinstance(count, int) or count < 1:
+        return [set_row]
+    return [{**set_row, "s": 1} for _ in range(count)]
 
 
 def _zero_default(value: Any) -> Any:

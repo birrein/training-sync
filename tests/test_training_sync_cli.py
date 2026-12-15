@@ -528,9 +528,10 @@ def test_preview_weightxreps_day_uses_remote_exercise_ids(monkeypatch, tmp_path,
     monkeypatch.setattr(
         cli,
         "preview_weightxreps_day_from_vault",
-        lambda vault_root, date, exercise_ids, exercise_mappings: calls.append(
-            ("preview", vault_root, date, exercise_ids, exercise_mappings)
-        )
+        lambda vault_root, date, exercise_ids, exercise_mappings, diagnostics=None: (
+            diagnostics.append("Chin Up set 1: converted exact RIR 2 to RPE 8")
+            if diagnostics is not None else None
+        ) or calls.append(("preview", vault_root, date, exercise_ids, exercise_mappings))
         or [{"eid": 10}],
     )
 
@@ -541,7 +542,9 @@ def test_preview_weightxreps_day_uses_remote_exercise_ids(monkeypatch, tmp_path,
         ("exercise_ids", "2026-06-19"),
         ("preview", tmp_path / "vault", "2026-06-19", {"Chin Up": 10}, ["mapping"]),
     ]
-    assert capsys.readouterr().out == '[\n  {\n    "eid": 10\n  }\n]\n'
+    captured = capsys.readouterr()
+    assert captured.out == '[\n  {\n    "eid": 10\n  }\n]\n'
+    assert captured.err == "Chin Up set 1: converted exact RIR 2 to RPE 8\n"
 
 
 def test_preview_weightxreps_day_requires_auth_tokens(monkeypatch, tmp_path):
@@ -827,6 +830,7 @@ def test_push_weightxreps_day_cli_passes_explicit_user_id(monkeypatch, tmp_path)
                 "yes": True,
                 "exercise_mappings": ["mapping"],
                 "user_id": 12345,
+                "diagnostics": [],
             },
         )
     ]
