@@ -126,6 +126,34 @@ BW x 5 @warmup
     assert "warm-up" in diagnostics[2]
 
 
+def test_push_rejects_mixed_repetitions_before_save_or_readback(tmp_path):
+    vault = tmp_path / "vault"
+    daily = vault / "daily/2026/06-June/2026-06-19-Friday.md"
+    daily.parent.mkdir(parents=True)
+    daily.write_text(
+        """# Friday
+
+## 🏃 Training
+```text
+2026-06-19
+#Synthetic Lift
+20kg x 12, 13
+```
+""",
+        encoding="utf-8",
+    )
+    original = daily.read_bytes()
+    client = FakeWeightxRepsClient(existing=False)
+    with pytest.raises(ValueError) as exc:
+        push_weightxreps_day(
+            vault, "2026-06-19", client, {"Synthetic Lift": 42}, yes=False
+        )
+    assert str(exc.value) == "different repetition counts must use one line per physical set; do not consolidate them"
+    assert daily.read_bytes() == original
+    assert client.saved_rows is None
+    assert client.verify_calls == []
+
+
 def test_push_weightxreps_day_treats_normal_verification_return_as_success(tmp_path):
     vault = tmp_path / "vault"
     _write_daily(vault)

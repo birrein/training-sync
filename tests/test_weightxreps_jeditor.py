@@ -164,6 +164,60 @@ def test_build_jeditor_rows_projects_effort_on_each_physical_set_in_order():
     ]
 
 
+def test_build_jeditor_rows_keeps_repeated_exercise_occurrences_and_diagnostics():
+    from training_sync.domain.training import SetEffort
+
+    day = ParsedTrainingDay(date="2026-06-19", body_weight_kg=70, exercises=[
+        ParsedExercise(name="Synthetic Lift", sets=[
+            ParsedSetLine(weight_kg=10, reps=(5,), effort=SetEffort("rir", "exact", 2)),
+        ]),
+        ParsedExercise(name="Synthetic Spin", sets=[
+            ParsedSetLine(set_type=1, duration_ms=600_000),
+        ]),
+        ParsedExercise(name="Synthetic Lift", sets=[
+            ParsedSetLine(weight_kg=20, reps=(8,), effort=SetEffort("rir", "exact", 3)),
+            ParsedSetLine(weight_kg=20, reps=(12,)),
+            ParsedSetLine(weight_kg=20, reps=(13,)),
+        ]),
+    ])
+    diagnostics = []
+    rows = build_jeditor_rows(
+        day, {"Synthetic Lift": 42, "Synthetic Spin": 99}, diagnostics
+    )
+    assert rows == [
+        {"bw": 70, "lb": 0}, {"on": "2026-06-19"},
+        {"eid": 42, "erows": [
+            {"w": {"v": 10, "lb": 0}, "r": 5, "s": 1, "type": 0, "rpe": 8},
+        ]},
+        {"eid": 99, "erows": [
+            {"w": 0, "r": 1, "s": 1, "type": 1, "t": 600_000},
+        ]},
+        {"eid": 42, "erows": [
+            {"w": {"v": 20, "lb": 0}, "r": 8, "s": 1, "type": 0, "rpe": 7},
+            {"w": {"v": 20, "lb": 0}, "r": 12, "s": 1, "type": 0},
+            {"w": {"v": 20, "lb": 0}, "r": 13, "s": 1, "type": 0},
+        ]},
+    ]
+    assert diagnostics == [
+        "Synthetic Lift set 1: converted exact RIR 2 to RPE 8",
+        "Synthetic Lift set 1: converted exact RIR 3 to RPE 7",
+        "Synthetic Lift set 2: effort missing; no RPE projected",
+        "Synthetic Lift set 3: effort missing; no RPE projected",
+    ]
+
+
+def test_build_jeditor_rows_rejects_mixed_repetitions_in_one_source_line():
+    day = ParsedTrainingDay(
+        date="2026-06-19", body_weight_kg=None,
+        exercises=[ParsedExercise(name="Synthetic Lift", sets=[
+            ParsedSetLine(weight_kg=10, reps=(12, 13)),
+        ])],
+    )
+    with pytest.raises(ValueError) as exc:
+        build_jeditor_rows(day, {"Synthetic Lift": 42})
+    assert str(exc.value) == "different repetition counts must use one line per physical set; do not consolidate them"
+
+
 def test_projection_preserves_bounds_warmups_missing_effort_and_mixed_reps_order():
     from training_sync.domain.training import SetEffort
 

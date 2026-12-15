@@ -1,5 +1,6 @@
 """Project local physical strength sets into Weight x Reps rows."""
 
+from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -15,9 +16,9 @@ class EffortProjection:
     diagnostics: list[str]
 
 
-def project_effort(day: ParsedTrainingDay) -> dict[str, EffortProjection]:
-    """Return ordered provider rows and a visible disposition for each physical set."""
-    projected: dict[str, EffortProjection] = {}
+def project_effort(day: ParsedTrainingDay) -> list[EffortProjection]:
+    """Return one ordered provider projection per exercise occurrence."""
+    projected: list[EffortProjection] = []
     for exercise in day.exercises:
         physical: list[tuple[ParsedSetLine, float | None, bool]] = []
         diagnostics: list[str] = []
@@ -25,6 +26,7 @@ def project_effort(day: ParsedTrainingDay) -> dict[str, EffortProjection]:
         for line in exercise.sets:
             if line.set_type != WEIGHT_X_REPS_SET_TYPE:
                 continue
+            _uniform_repetition_count(line.reps)
             for reps in line.reps:
                 ordinal += 1
                 effort = line.effort
@@ -76,7 +78,7 @@ def project_effort(day: ParsedTrainingDay) -> dict[str, EffortProjection]:
                 row["s"] = count
                 index += count
             rows.append(row)
-        projected[exercise.name] = EffortProjection(rows, diagnostics)
+        projected.append(EffortProjection(rows, diagnostics))
     return projected
 
 
@@ -93,6 +95,16 @@ def _project_value(effort: SetEffort | None) -> tuple[float | None, str]:
     if effort.metric == "rir":
         return float(candidate), f"converted exact RIR {value:g} to RPE {candidate:g}"
     return float(candidate), f"retained historical set RPE {candidate:g}"
+
+
+def _uniform_repetition_count(reps: tuple[int, ...]) -> tuple[int, int]:
+    counts = Counter(reps)
+    if len(counts) != 1:
+        raise ValueError(
+            "different repetition counts must use one line per physical set; "
+            "do not consolidate them"
+        )
+    return next(iter(counts.items()))
 
 
 def _weight_payload(set_line: ParsedSetLine) -> dict[str, Any]:

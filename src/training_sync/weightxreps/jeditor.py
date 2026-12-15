@@ -1,6 +1,5 @@
 """Build Weight x Reps JEditorSaveRow payloads."""
 
-from collections import Counter
 from decimal import Decimal
 from typing import Any
 
@@ -9,7 +8,10 @@ from training_sync.renderers.weightxreps_text import (
     ParsedSetLine,
     ParsedTrainingDay,
 )
-from training_sync.weightxreps.effort_projection import project_effort
+from training_sync.weightxreps.effort_projection import (
+    _uniform_repetition_count,
+    project_effort,
+)
 
 WEIGHT_X_REPS_SET_TYPE = 0
 
@@ -21,14 +23,14 @@ def build_jeditor_rows(
 ) -> list[dict[str, Any]]:
     projections = project_effort(day)
     if diagnostics is not None:
-        diagnostics.extend(line for result in projections.values() for line in result.diagnostics)
+        diagnostics.extend(line for result in projections for line in result.diagnostics)
     rows: list[dict[str, Any]] = []
     if day.body_weight_kg is not None:
         rows.append({"bw": day.body_weight_kg, "lb": 0})
 
     new_exercise_index = 0
     rows.append({"on": day.date})
-    for exercise in day.exercises:
+    for exercise, projection in zip(day.exercises, projections, strict=True):
         exercise_row: dict[str, Any]
         if exercise.name not in exercise_ids:
             raise ValueError(f"Exercise id resolution missing: {exercise.name}")
@@ -42,7 +44,7 @@ def build_jeditor_rows(
             exercise_row = {"eid": exercise_id}
 
         if exercise.sets and all(line.set_type == WEIGHT_X_REPS_SET_TYPE for line in exercise.sets):
-            exercise_row["erows"] = projections[exercise.name].rows
+            exercise_row["erows"] = projection.rows
         else:
             exercise_row["erows"] = [_set_line_to_erow(set_line) for set_line in exercise.sets]
         rows.append(exercise_row)
@@ -53,13 +55,7 @@ def _set_line_to_erow(set_line: ParsedSetLine) -> dict[str, Any]:
     if set_line.set_type in (1, 2):
         return _cardio_erow(set_line)
 
-    reps_counts = Counter(set_line.reps)
-    if len(reps_counts) != 1:
-        raise ValueError(
-            "different repetition counts must use one line per physical set; "
-            "do not consolidate them"
-        )
-    reps, sets = next(iter(reps_counts.items()))
+    reps, sets = _uniform_repetition_count(set_line.reps)
     row = {
         "w": _weight_payload(set_line),
         "r": reps,
