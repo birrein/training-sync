@@ -1,13 +1,16 @@
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from training_sync.domain.garmin_activity import GarminActivity
+from training_sync.renderers.garmin_daily import render_training_activities
 from training_sync.renderers.weightxreps_text import (
     ParsedExercise,
     ParsedSetLine,
     ParsedTrainingDay,
+    parse_weightxreps_text,
 )
 from training_sync.use_cases.sync_day import (
     SYNC_DAY_DEFAULT_SCOPE,
@@ -23,6 +26,284 @@ from training_sync.weightxreps.exercise_mapping import ExerciseMapping
 from training_sync.weightxreps.exercise_resolution import ExerciseResolutionRequired
 
 DATE = "2026-07-03"
+
+
+class _SnapshotResponse:
+    status_code = 200
+
+    def __init__(self, payload):
+        self.payload = payload
+
+    def json(self):
+        return self.payload
+
+    def raise_for_status(self):
+        return None
+
+
+class _SnapshotSession:
+    def __init__(self, provider):
+        self.provider = provider
+
+    def post(self, _url, json, headers):
+        self.provider.snapshot_calls += 1
+        if self.provider.snapshot_error is not None:
+            raise self.provider.snapshot_error
+        return _SnapshotResponse({"data": {"jeditor": self.provider.remote_day}})
+
+
+def _provider_day_from_rows(rows, exercise_ids):
+    id_to_name = {value: name for name, value in exercise_ids.items()}
+    did = []
+    if rows and rows[0].get("on"):
+        did.append({"__typename": "JEditorDayTag", "on": rows[0]["on"]})
+    for row in rows:
+        if "bw" in row:
+            did.append({"__typename": "JEditorBWTag", "bw": row["bw"]})
+        elif row.get("eid") is not None:
+            sets = []
+            for erow in row.get("erows", []):
+                if erow["type"] == 0:
+                    weight = erow["w"]
+                    sets.append({
+                        "v": weight["v"], "r": erow["r"], "s": erow["s"],
+                        "rpe": erow.get("rpe", 0), "lb": weight.get("lb", 0),
+                        "usebw": weight.get("usebw", 0), "type": 0,
+                        "t": None, "d": None, "dunit": None, "c": erow.get("c"),
+                    })
+                else:
+                    distance = erow.get("d") or {}
+                    sets.append({
+                        "v": 0, "r": erow["r"], "s": erow["s"], "rpe": 0,
+                        "lb": 0, "usebw": 0, "type": erow["type"],
+                        "t": erow.get("t"),
+                        "d": distance.get("val") if isinstance(distance, dict) else distance,
+                        "dunit": distance.get("unit") if isinstance(distance, dict) else erow.get("dunit"),
+                        "c": erow.get("c"),
+                    })
+            did.append({"__typename": "JEditorEBlock", "e": row["eid"], "sets": sets})
+    return {
+        "baseBW": None,
+        "exercises": [{"e": {"id": eid, "name": name}} for eid, name in id_to_name.items()],
+        "did": did,
+    }
+
+
+def _provider_day_for_fixture(fixture_text, exercise_ids, *, bodyweight=71.4):
+    parsed = parse_weightxreps_text(fixture_text)
+    id_to_name = {value: name for name, value in exercise_ids.items()}
+    did = [
+        {"__typename": "JEditorDayTag", "on": parsed.date},
+        {"__typename": "JEditorBWTag", "bw": bodyweight},
+    ]
+    for exercise in parsed.exercises:
+        exercise_id = exercise_ids[exercise.name]
+        sets = []
+        physical = [
+            (line, reps)
+            for line in exercise.sets
+            for reps in line.reps
+        ]
+        for index, (line, reps) in enumerate(physical):
+            is_last = index == len(physical) - 1
+            effort = line.effort
+            rpe = 0
+            if is_last and effort is not None:
+                rpe = 10 - effort.value if effort.metric == "rir" else effort.value
+            sets.append({
+                "v": line.weight_kg, "r": reps, "s": 1, "rpe": rpe,
+                "lb": 0, "usebw": int(line.uses_bodyweight), "type": 0,
+                "t": None, "d": None, "dunit": None, "c": None,
+            })
+        did.append({"__typename": "JEditorEBlock", "e": exercise_id, "sets": sets})
+    walking_id = exercise_ids["Walking"]
+    did.append({
+        "__typename": "JEditorEBlock", "e": walking_id,
+        "sets": [{
+            "v": 0, "r": 1, "s": 1, "rpe": 0, "lb": 0,
+            "usebw": 0, "type": 2, "t": 600_000,
+            "d": 12_500_000, "dunit": "km", "c": "Older walk context",
+        }],
+    })
+    return {
+        "baseBW": bodyweight,
+        "exercises": [{"e": {"id": eid, "name": name}} for eid, name in id_to_name.items()],
+        "did": did,
+    }
+
+
+def _snapshot_fixture_dependencies(tmp_path):
+    fixture_path = Path(__file__).parent / "fixtures/strength-set-effort-anonymized.md"
+    fixture = fixture_path.read_text(encoding="utf-8").replace("2026-01-01", DATE)
+    exercise_ids = {
+        **{f"Synthetic {name}": 1000 + index for index, name in enumerate(
+            ("One", "Two", "Three", "Four", "Five", "Six", "Seven"), start=1
+        )},
+        "Running": 30,
+        "Cycling": 40,
+        "Walking": 50,
+    }
+    parsed = parse_weightxreps_text(fixture)
+    assert len(parsed.exercises) == 7
+    assert sum(len(line.reps) for exercise in parsed.exercises for line in exercise.sets) == 20
+    remote_day = _provider_day_for_fixture(fixture, exercise_ids)
+    running = activity(101, f"{DATE} 07:00:00", "running")
+    running["activityName"] = "Morning Run"
+    cycling = activity(102, f"{DATE} 18:00:00", "cycling")
+    cycling["activityName"] = "Evening Ride"
+    existing_run = render_training_activities(
+        DATE, [GarminActivity.from_garmin(running)]
+    ).replace("\n", "\r\n")
+    prefix = "# Friday\r\n\r\n## ✅ Tasks\r\n- Keep task bytes\r\n\r\n## 🏃 Training\r\n"
+    suffix = "\r\n\r\n## 📚 Reading & Study\r\n- Keep reading bytes\r\n\r\n## 🧘 Notes\r\nKeep note bytes\r\n"
+    training = (
+        "- Human training context\r\n"
+        "```text\r\n" + fixture.replace("\n", "\r\n") + "\r\n```\r\n\r\n"
+        + existing_run + "\r\n> Preserve this run context verbatim\r\n"
+    )
+    original = (prefix + training + suffix).encode("utf-8")
+    vault = tmp_path / "vault"
+    daily = vault / "daily/2026/07-July/2026-07-03-Friday.md"
+    daily.parent.mkdir(parents=True)
+    daily.write_bytes(original)
+    garmin = FakeGarmin([cycling, running])
+    weightxreps = SnapshotWeightxReps(
+        remote_day=remote_day,
+        exercise_ids=exercise_ids,
+    )
+    deps = SyncDependencies(
+        garmin=garmin,
+        weightxreps=weightxreps,
+        vault_root=vault,
+        mappings=[],
+        user_id=None,
+    )
+    return deps, daily, original, fixture, prefix.encode(), suffix.encode(), running, cycling
+
+
+def test_sync_fixture_append_preserves_note_and_remote_state_then_second_run_is_full_noop(
+    monkeypatch, tmp_path
+):
+    deps, daily, original, fixture, prefix, suffix, running, _cycling = _snapshot_fixture_dependencies(tmp_path)
+    original_run = render_training_activities(
+        DATE, [GarminActivity.from_garmin(running)]
+    ).replace("\n", "\r\n")
+    writes = []
+    original_write_bytes = Path.write_bytes
+    original_write_text = Path.write_text
+
+    def spy_write_bytes(path, data):
+        if path == daily:
+            writes.append((path, data))
+        return original_write_bytes(path, data)
+
+    def spy_write_text(path, data, *args, **kwargs):
+        if path == daily:
+            writes.append((path, data))
+        return original_write_text(path, data, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_bytes", spy_write_bytes)
+    monkeypatch.setattr(Path, "write_text", spy_write_text)
+    first = sync_day(DATE, yes=True, deps=deps)
+    first_bytes = daily.read_bytes()
+    first_mtime = daily.stat().st_mtime_ns
+    first_saves = [call for call in deps.weightxreps.writes if call[0] == "save"]
+    first_verifies = deps.weightxreps.verify_calls
+
+    assert first.weightxreps_verified is True
+    assert len(first_saves) == 1
+    assert first_verifies == 1
+    assert len(writes) == 1
+    assert first_bytes.startswith(prefix) and first_bytes.endswith(suffix)
+    assert fixture.replace("\n", "\r\n").encode() in first_bytes
+    assert original_run.encode() in first_bytes
+    assert b"> Preserve this run context verbatim\r\n" in first_bytes
+    assert first_bytes.count(b"- Morning Run") == 1
+    assert first_bytes.count(b"- Evening Ride") == 1
+    assert b"@ 71.4 bw" in first_bytes
+    assert b"@warmup" in first_bytes and b"@4+ rir" in first_bytes
+    assert first_bytes.count(b"## ") == original.count(b"## ")
+
+    saved_rows = first_saves[0][1]
+    strength_rows = [row for row in saved_rows if row.get("eid") in set(range(1001, 1008))]
+    assert sum(set_row.get("s", 1) for row in strength_rows for set_row in row["erows"]) == 20
+    assert all("Unconsolidated reps" not in str(row) for row in saved_rows)
+    provider_strength_sets = [set_row for row in strength_rows for set_row in row["erows"]]
+    assert all(set_row.get("type") == 0 for set_row in provider_strength_sets)
+    assert all(set_row["s"] == 1 for set_row in provider_strength_sets)
+    assert sum("rpe" in set_row for set_row in provider_strength_sets) == 17
+    assert all("role" not in set_row and "c" not in set_row for set_row in provider_strength_sets)
+    assert all(
+        set_row.get("rpe") is None
+        for row in strength_rows
+        for set_row in row["erows"]
+        if row["eid"] == 1001 and set_row["r"] == 5 and set_row["w"]["v"] == 20
+    )
+    assert any("omitted (warm-up role" in line for line in first.projection_diagnostics)
+    assert any("omitted (lower-bound effort" in line for line in first.projection_diagnostics)
+    assert {row.get("eid") for row in saved_rows if row.get("eid")} >= {30, 40, 50}
+    walking = next(row for row in saved_rows if row.get("eid") == 50)
+    assert walking["erows"][0]["c"] == "Older walk context"
+    assert deps.weightxreps.verify_calls == 1
+
+    writes.clear()
+    result = sync_day(DATE, yes=True, deps=deps)
+
+    assert result.weightxreps_verified is True
+    assert result.remote_noop is True
+    assert daily.read_bytes() == first_bytes
+    assert daily.stat().st_mtime_ns == first_mtime
+    assert writes == []
+    assert len([call for call in deps.weightxreps.writes if call[0] == "save"]) == 1
+    assert deps.weightxreps.verify_calls == 1
+
+
+def test_preflight_fails_closed_on_same_title_existing_activity_with_changed_objective(tmp_path):
+    recorded = activity(101, f"{DATE} 07:00:00", "running")
+    recorded["activityName"] = "Morning Run"
+    changed = dict(recorded)
+    changed["distance"] = 4_000.0
+    existing = render_training_activities(
+        DATE, [GarminActivity.from_garmin(changed)]
+    )
+    deps, daily = fake_dependencies(
+        tmp_path,
+        activities=[recorded],
+        daily_content=existing,
+        exercise_ids={"Running": 30},
+    )
+    original = daily.read_bytes()
+
+    with pytest.raises(RuntimeError, match="Ambiguous existing Garmin entry.*objective differs"):
+        preflight_sync_day(DATE, yes=True, deps=deps)
+
+    assert daily.read_bytes() == original
+    assert deps.weightxreps.writes == []
+
+
+@pytest.mark.parametrize("failure", ["changed_snapshot", "read_failure"])
+def test_sync_apply_rejects_changed_or_unreadable_remote_snapshot_before_any_write(
+    tmp_path, failure
+):
+    deps, daily, original, *_rest = _snapshot_fixture_dependencies(tmp_path)
+    plan = preflight_sync_day(DATE, yes=True, deps=deps)
+    if failure == "changed_snapshot":
+        deps.weightxreps.remote_day["did"].append({
+            "__typename": "JEditorEBlock", "e": 50,
+            "sets": [{"v": 0, "r": 1, "s": 1, "rpe": 0, "lb": 0,
+                      "usebw": 0, "type": 1, "t": 60_000, "d": None,
+                      "dunit": None, "c": "New remote walk"}],
+        })
+        expected = "changed after sync preflight"
+    else:
+        deps.weightxreps.snapshot_error = OSError("snapshot read unavailable")
+        expected = "Cannot re-read Weight x Reps day before apply"
+
+    with pytest.raises(RuntimeError, match=expected):
+        apply_sync_plan(plan, deps=deps)
+
+    assert daily.read_bytes() == original
+    assert not [call for call in deps.weightxreps.writes if call[0] == "save"]
 
 
 def test_sync_day_default_scope_excludes_newly_configured_providers():
@@ -112,6 +393,39 @@ class FakeWeightxReps:
         self.writes.append(("verify", date, rows))
         if self.verification_error is not None:
             raise self.verification_error
+
+
+class SnapshotWeightxReps(FakeWeightxReps):
+    def __init__(self, *, remote_day, exercise_ids, snapshot_error=None):
+        super().__init__(existing=True, exercise_ids=exercise_ids)
+        self.remote_day = remote_day
+        self.snapshot_error = snapshot_error
+        self.snapshot_calls = 0
+        self.verify_calls = 0
+
+    def _client(self):
+        from training_sync.weightxreps.client import WeightxRepsClient
+
+        return WeightxRepsClient("fake", session=_SnapshotSession(self))
+
+    def remote_day_snapshot(self, date):
+        self.calls.append(("remote_day_snapshot", date))
+        return self._client().remote_day_snapshot(date)
+
+    def exercise_ids(self, date):
+        return self._client().exercise_ids(date)
+
+    def exercise_catalog(self, user_id):
+        return self._client().exercise_catalog(user_id)
+
+    def save_jeditor(self, rows):
+        self.writes.append(("save", rows))
+        self.remote_day = _provider_day_from_rows(rows, self.exercise_ids_map)
+
+    def verify_day(self, date, rows):
+        self.verify_calls += 1
+        self.writes.append(("verify", date, rows))
+        self._client().verify_day(date, rows)
 
 
 def fake_dependencies(
@@ -213,6 +527,33 @@ def test_garmin_activity_rejects_missing_or_malformed_local_start_time(start_tim
 
     with pytest.raises(ValueError, match="startTimeLocal"):
         GarminActivity.from_garmin(raw)
+
+
+def test_preflight_reads_daily_note_once_for_snapshot_and_decode(monkeypatch, tmp_path):
+    deps, daily = fake_dependencies(
+        tmp_path,
+        activities=[activity(1, "2026-07-03 07:00:00")],
+        daily_content="""```text
+2026-07-03
+
+#Barbell Row
+51kg x 12, 12, 12
+```""",
+        exercise_ids={"Barbell Row": 20},
+    )
+    original_read_bytes = Path.read_bytes
+    reads = []
+
+    def observed_read_bytes(path):
+        if path == daily:
+            reads.append(path)
+        return original_read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", observed_read_bytes)
+
+    preflight_sync_day(DATE, yes=True, deps=deps)
+
+    assert reads == [daily]
 
 
 def test_preflight_orders_every_activity_and_does_not_write(tmp_path):
@@ -339,25 +680,73 @@ def test_apply_writes_updated_daily_once_before_weightxreps(monkeypatch, tmp_pat
     )
     plan = preflight_sync_day(DATE, yes=True, deps=deps)
     events = []
-    original_write_text = Path.write_text
+    original_write_bytes = Path.write_bytes
 
-    def observed_write_text(path, data, *, encoding=None, errors=None, newline=None):
-        events.append(("daily", path, encoding))
-        return original_write_text(path, data, encoding=encoding, errors=errors, newline=newline)
+    def observed_write_bytes(path, data):
+        events.append(("daily", path))
+        return original_write_bytes(path, data)
 
     def observed_save(rows):
         events.append(("weightxreps", rows))
 
-    monkeypatch.setattr(Path, "write_text", observed_write_text)
+    monkeypatch.setattr(Path, "write_bytes", observed_write_bytes)
     monkeypatch.setattr(deps.weightxreps, "save_jeditor", observed_save)
 
     apply_sync_plan(plan, deps=deps)
 
     assert events == [
-        ("daily", daily, "utf-8"),
+        ("daily", daily),
         ("weightxreps", list(plan.weightxreps_rows)),
     ]
     assert daily.read_text(encoding="utf-8") == plan.updated_daily
+
+
+def test_apply_rejects_changed_local_snapshot_before_any_write(tmp_path):
+    deps, daily = fake_dependencies(
+        tmp_path,
+        activities=[activity(1, "2026-07-03 07:00:00")],
+    )
+    plan = preflight_sync_day(DATE, yes=True, deps=deps)
+    daily.write_text("changed after preflight", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="Daily note changed after sync preflight"):
+        apply_sync_plan(plan, deps=deps)
+
+    assert daily.read_text(encoding="utf-8") == "changed after preflight"
+    assert deps.weightxreps.writes == []
+
+
+def test_apply_rejects_changed_remote_snapshot_before_any_write(tmp_path):
+    deps, daily = fake_dependencies(
+        tmp_path,
+        activities=[activity(1, "2026-07-03 07:00:00")],
+    )
+    plan = preflight_sync_day(DATE, yes=True, deps=deps)
+    deps.weightxreps.existing = True
+
+    with pytest.raises(RuntimeError, match="Weight x Reps day changed after sync preflight"):
+        apply_sync_plan(plan, deps=deps)
+
+    assert deps.weightxreps.writes == []
+    assert daily.read_text(encoding="utf-8") == plan.original_daily
+
+
+def test_apply_skips_daily_write_when_planned_bytes_are_unchanged(monkeypatch, tmp_path):
+    deps, _daily = fake_dependencies(
+        tmp_path,
+        activities=[activity(1, "2026-07-03 07:00:00")],
+    )
+    plan = preflight_sync_day(DATE, yes=True, deps=deps)
+    unchanged = replace(plan, updated_daily=plan.original_daily)
+    monkeypatch.setattr(
+        Path,
+        "write_bytes",
+        lambda *args, **kwargs: pytest.fail("unchanged daily bytes must not be written"),
+    )
+
+    apply_sync_plan(unchanged, deps=deps)
+
+    assert deps.weightxreps.writes[0][0] == "save"
 
 
 def test_apply_returns_verified_result_after_matching_remote_readback(tmp_path):
@@ -462,7 +851,8 @@ def test_apply_retry_saves_identical_rows_after_partial_failure(tmp_path):
     first_rows = deps.weightxreps.writes[0][1]
     deps.weightxreps.save_error = None
 
-    result = apply_sync_plan(plan, deps=deps)
+    retry_plan = preflight_sync_day(DATE, yes=True, deps=deps)
+    result = apply_sync_plan(retry_plan, deps=deps)
     second_rows = deps.weightxreps.writes[1][1]
 
     assert first_rows == second_rows
@@ -508,8 +898,8 @@ def test_sync_day_retry_rebuilds_identical_full_day_from_retained_daily(tmp_path
     assert result.weightxreps_verified is True
     assert "@ 71.4 bw" in retained_daily
     assert "#Barbell Row" in retained_daily
-    assert "2.50km" not in retained_daily
-    assert "@ Avg HR: 120" not in retained_daily
+    assert "2.50km" in retained_daily
+    assert "@ Avg HR: 120" in retained_daily
     assert retained_daily.count("- Activity 10") == 1
     assert retained_daily.count("- Activity 20") == 1
     assert daily.read_text(encoding="utf-8") == retained_daily
@@ -864,7 +1254,252 @@ def test_preflight_builds_equal_weightxreps_rows_on_deterministic_retry(tmp_path
     assert daily.read_text(encoding="utf-8") == original
 
 
-def test_build_complete_training_day_preserves_only_strength_from_prior_day():
+@pytest.mark.parametrize(
+    ("local_sets", "remote_sets", "message"),
+    [
+        (("10kg x 5 @2 rir",), (ParsedSetLine(weight_kg=10, reps=(4,)),), "diverge"),
+        (("10kg x 5 @2 rir",), (ParsedSetLine(weight_kg=11, reps=(5,)),), "diverge"),
+        (("10kg x 5, 6",), (ParsedSetLine(weight_kg=10, reps=(6,)), ParsedSetLine(weight_kg=10, reps=(5,))), "objective"),
+        (("BW x 5",), (ParsedSetLine(weight_kg=0, reps=(5,)),), "objective"),
+    ],
+)
+def test_preflight_rejects_objective_sequence_mismatch_before_writes(
+    tmp_path, local_sets, remote_sets, message
+):
+    note_lines = "\n".join(local_sets)
+    remote = ParsedTrainingDay(
+        date=DATE,
+        body_weight_kg=None,
+        exercises=[ParsedExercise(name="Barbell Row", sets=list(remote_sets))],
+    )
+    deps, daily = fake_dependencies(
+        tmp_path,
+        activities=[activity(1, "2026-07-03 07:00:00")],
+        daily_content=f"```text\n{DATE}\n\n#Barbell Row\n{note_lines}\n```",
+        existing_remote=True,
+        remote_preserved=remote,
+        exercise_ids={"Barbell Row": 20},
+    )
+    original = daily.read_text(encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match=message):
+        preflight_sync_day(DATE, yes=True, deps=deps)
+
+    assert_no_writes(deps, daily, original)
+
+
+def test_preflight_matches_grouped_local_sets_and_projects_remote_effort_without_syncing_it_back(tmp_path):
+    remote = ParsedTrainingDay(
+        date=DATE,
+        body_weight_kg=None,
+        exercises=[
+            ParsedExercise(
+                name="Barbell Row",
+                sets=[
+                    ParsedSetLine(weight_kg=10, reps=(5,), effort=None),
+                    ParsedSetLine(weight_kg=10, reps=(5,), effort=None),
+                    ParsedSetLine(weight_kg=10, reps=(5,), rpe=8),
+                ],
+            )
+        ],
+    )
+    deps, daily = fake_dependencies(
+        tmp_path,
+        activities=[activity(1, "2026-07-03 07:00:00")],
+        daily_content=f"```text\n{DATE}\n\n#Barbell Row\n10kg x 5\n10kg x 5\n10kg x 5 @2 rir\n```",
+        existing_remote=True,
+        remote_preserved=remote,
+        exercise_ids={"Barbell Row": 20},
+    )
+    original = daily.read_text(encoding="utf-8")
+
+    plan = preflight_sync_day(DATE, yes=True, deps=deps)
+
+    row = next(row for row in plan.weightxreps_rows if row.get("eid") == 20)
+    assert [set_row.get("rpe") for set_row in row["erows"]] == [None, 8.0]
+    assert [set_row["s"] for set_row in row["erows"]] == [2, 1]
+    assert "@2 rir" in plan.updated_daily
+    assert "@8 rpe" not in plan.updated_daily
+    assert_no_writes(deps, daily, original)
+
+    apply_sync_plan(plan, deps=deps)
+    saved_rows = deps.weightxreps.writes[0][1]
+    saved_exercise = next(row for row in saved_rows if row.get("eid") == 20)
+    assert [set_row.get("rpe") for set_row in saved_exercise["erows"]] == [None, 8.0]
+    assert "@2 rir" in daily.read_text(encoding="utf-8")
+
+
+def test_preflight_rejects_nonzero_remote_effort_paired_with_local_warmup(tmp_path):
+    remote = ParsedTrainingDay(
+        date=DATE,
+        body_weight_kg=None,
+        exercises=[ParsedExercise(name="Barbell Row", sets=[ParsedSetLine(weight_kg=10, reps=(5,), rpe=8)])],
+    )
+    deps, daily = fake_dependencies(
+        tmp_path,
+        activities=[activity(1, "2026-07-03 07:00:00")],
+        daily_content=f"```text\n{DATE}\n\n#Barbell Row\n10kg x 5 @warmup\n```",
+        existing_remote=True,
+        remote_preserved=remote,
+        exercise_ids={"Barbell Row": 20},
+    )
+    original = daily.read_text(encoding="utf-8")
+
+    with pytest.raises(RuntimeError) as exc:
+        preflight_sync_day(DATE, yes=True, deps=deps)
+
+    assert str(exc.value) == (
+        f"Local warm-up conflicts with nonzero remote RPE for {DATE}, "
+        "exercise 20, occurrence 1, set 1"
+    )
+    assert_no_writes(deps, daily, original)
+
+
+def test_preflight_preserves_remote_only_strength_and_local_warmup_role(tmp_path):
+    remote = ParsedTrainingDay(
+        date=DATE,
+        body_weight_kg=None,
+        exercises=[
+            ParsedExercise(name="Barbell Row", sets=[ParsedSetLine(weight_kg=10, reps=(5, 5))]),
+            ParsedExercise(name="Goblet Squat", sets=[ParsedSetLine(weight_kg=12, reps=(8,))]),
+        ],
+    )
+    deps, _daily = fake_dependencies(
+        tmp_path,
+        activities=[activity(1, "2026-07-03 07:00:00")],
+        daily_content=f"```text\n{DATE}\n\n#Barbell Row\n10kg x 5 @warmup\n10kg x 5 @2 rir\n```",
+        existing_remote=True,
+        remote_preserved=remote,
+        exercise_ids={"Barbell Row": 20, "Goblet Squat": 21},
+    )
+
+    plan = preflight_sync_day(DATE, yes=True, deps=deps)
+
+    assert "#Goblet Squat" in plan.updated_daily
+    assert "@warmup" in plan.updated_daily
+    rows = {row["eid"]: row["erows"] for row in plan.weightxreps_rows if "eid" in row}
+    assert rows[20][0]["s"] == 1
+    assert rows[20][0].get("rpe") is None
+    assert rows[21][0]["r"] == 8
+
+
+def test_preflight_matches_exact_rir_to_provider_rpe_and_keeps_remote_absent_effort_missing(tmp_path):
+    remote = ParsedTrainingDay(
+        date=DATE,
+        body_weight_kg=None,
+        exercises=[
+            ParsedExercise(
+                name="Barbell Row",
+                sets=[ParsedSetLine(weight_kg=10, reps=(5,), rpe=8), ParsedSetLine(weight_kg=10, reps=(5,))],
+            )
+        ],
+    )
+    deps, daily = fake_dependencies(
+        tmp_path,
+        activities=[activity(1, "2026-07-03 07:00:00")],
+        daily_content=f"```text\n{DATE}\n\n#Barbell Row\n10kg x 5 @2 rir\n10kg x 5\n```",
+        existing_remote=True,
+        remote_preserved=remote,
+        exercise_ids={"Barbell Row": 20},
+    )
+    original = daily.read_text(encoding="utf-8")
+
+    plan = preflight_sync_day(DATE, yes=True, deps=deps)
+
+    row = next(row for row in plan.weightxreps_rows if row.get("eid") == 20)
+    assert [set_row.get("rpe") for set_row in row["erows"]] == [8.0, None]
+    assert_no_writes(deps, daily, original)
+
+
+@pytest.mark.parametrize(
+    ("remote_rpe", "compatible"),
+    [(5, True), (7, False)],
+)
+def test_preflight_compares_lower_bound_against_remote_rpe_without_rewriting_bound(
+    tmp_path, remote_rpe, compatible
+):
+    remote = ParsedTrainingDay(
+        date=DATE,
+        body_weight_kg=None,
+        exercises=[
+            ParsedExercise(
+                name="Barbell Row",
+                sets=[ParsedSetLine(weight_kg=10, reps=(5,), rpe=remote_rpe)],
+            )
+        ],
+    )
+    deps, daily = fake_dependencies(
+        tmp_path,
+        activities=[activity(1, "2026-07-03 07:00:00")],
+        daily_content=f"```text\n{DATE}\n\n#Barbell Row\n10kg x 5 @4+ rir\n```",
+        existing_remote=True,
+        remote_preserved=remote,
+        exercise_ids={"Barbell Row": 20},
+    )
+    original = daily.read_text(encoding="utf-8")
+
+    if compatible:
+        plan = preflight_sync_day(DATE, yes=True, deps=deps)
+        row = next(row for row in plan.weightxreps_rows if row.get("eid") == 20)
+        assert row["erows"][0]["rpe"] == float(remote_rpe)
+        assert "@4+ rir" in plan.updated_daily
+        assert_no_writes(deps, daily, original)
+    else:
+        with pytest.raises(RuntimeError, match="effort conflict"):
+            preflight_sync_day(DATE, yes=True, deps=deps)
+        assert_no_writes(deps, daily, original)
+
+
+def test_preflight_compares_historical_rpe_exactly_without_projection_clamping(tmp_path):
+    remote = ParsedTrainingDay(
+        date=DATE,
+        body_weight_kg=None,
+        exercises=[ParsedExercise(name="Barbell Row", sets=[ParsedSetLine(weight_kg=10, reps=(5,), rpe=12.5)])],
+    )
+    deps, daily = fake_dependencies(
+        tmp_path,
+        activities=[activity(1, "2026-07-03 07:00:00")],
+        daily_content=f"```text\n{DATE}\n\n#Barbell Row\n10kg x 5 @12.5 rpe\n```",
+        existing_remote=True,
+        remote_preserved=remote,
+        exercise_ids={"Barbell Row": 20},
+    )
+    original = daily.read_text(encoding="utf-8")
+
+    plan = preflight_sync_day(DATE, yes=True, deps=deps)
+
+    row = next(row for row in plan.weightxreps_rows if row.get("eid") == 20)
+    assert "rpe" not in row["erows"][0]
+    assert "@12.5 rpe" in plan.updated_daily
+    assert plan.projection_diagnostics == (
+        "Barbell Row set 1: omitted (historical RPE is outside WxR's exact 1–10 half-step range)",
+    )
+    assert_no_writes(deps, daily, original)
+
+
+def test_preflight_rejects_remote_grouped_effort_without_distributing_it(tmp_path):
+    remote = ParsedTrainingDay(
+        date=DATE,
+        body_weight_kg=None,
+        exercises=[ParsedExercise(name="Barbell Row", sets=[ParsedSetLine(weight_kg=10, reps=(5, 5), rpe=8)])],
+    )
+    deps, daily = fake_dependencies(
+        tmp_path,
+        activities=[activity(1, "2026-07-03 07:00:00")],
+        daily_content=f"```text\n{DATE}\n\n#Barbell Row\n10kg x 5, 5\n```",
+        existing_remote=True,
+        remote_preserved=remote,
+        exercise_ids={"Barbell Row": 20},
+    )
+    original = daily.read_text(encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="Ambiguous grouped remote RPE"):
+        preflight_sync_day(DATE, yes=True, deps=deps)
+
+    assert_no_writes(deps, daily, original)
+
+
+def test_preflight_preserves_only_strength_from_prior_day():
     strength = ParsedExercise(
         name="Barbell Row",
         sets=[ParsedSetLine(weight_kg=51.0, reps=(12, 12, 12))],

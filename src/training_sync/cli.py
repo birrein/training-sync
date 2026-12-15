@@ -51,7 +51,11 @@ from training_sync.use_cases.manage_planned_workouts import (
     update_workout,
 )
 from training_sync.use_cases.publish_workout import publish_workout
-from training_sync.use_cases.sync_day import SyncDependencies, sync_day
+from training_sync.use_cases.sync_day import (
+    PartialSyncFailure,
+    SyncDependencies,
+    sync_day,
+)
 from training_sync.use_cases.weightxreps_preview import (
     preview_weightxreps_day_from_vault,
 )
@@ -678,9 +682,25 @@ def sync_day_cli(date: str, yes: bool) -> None:
         result = sync_day(date, yes=yes, deps=deps)
     except ExerciseResolutionRequired as exc:
         _exit_with_resolution_payload(exc)
+    except PartialSyncFailure as exc:
+        print(
+            f"{exc}. Inspect the remote day before retrying.",
+            file=sys.stderr,
+        )
+        raise SystemExit(2) from exc
+    except RuntimeError as exc:
+        print(f"Sync stopped before completion: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
     output = asdict(result)
     output["weightxreps_url"] = _weightxreps_url(deps.weightxreps, date)
     print(json.dumps(output, default=str))
+    for diagnostic in result.projection_diagnostics:
+        print(f"Weight x Reps projection: {diagnostic}", file=sys.stderr)
+    if result.daily_noop and result.remote_noop:
+        print(
+            "Sync no-op: daily note and Weight x Reps already match; no writes were needed.",
+            file=sys.stderr,
+        )
 
 
 def push_weightxreps_day_cli(date: str, yes: bool, user_id: int | None = None) -> None:

@@ -42,6 +42,11 @@ def load_weightxreps_day_from_vault(vault_root: Path, date: str) -> ParsedTraini
         raise FileNotFoundError(f"Daily note not found: {note_path}")
 
     note_text = note_path.read_text(encoding="utf-8")
+    return load_weightxreps_day_from_text(note_text, date)
+
+
+def load_weightxreps_day_from_text(note_text: str, date: str) -> ParsedTrainingDay:
+    """Decode one already-read daily-note snapshot without reopening its path."""
     training_section = extract_training_section(note_text)
     heading_start = note_text.find(TRAINING_HEADING)
     section_start = note_text.find(training_section, heading_start + len(TRAINING_HEADING))

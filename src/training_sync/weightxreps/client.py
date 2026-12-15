@@ -1,7 +1,9 @@
 """GraphQL client for Weight x Reps."""
 
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import quote
 
@@ -109,6 +111,7 @@ class UnrepresentableRemoteDay(RuntimeError):
 class RemoteDaySnapshot:
     preserved: ParsedTrainingDay
     has_content: bool
+    comparison_evidence: str | None = None
 
 
 class WeightxRepsClient:
@@ -219,6 +222,23 @@ def _default_date_from_rows(rows: list[dict[str, Any]]) -> str:
         if row.get("on"):
             return row["on"]
     raise ValueError("JEditor rows must include an on date")
+
+
+def remote_snapshot_matches_rows(
+    snapshot: RemoteDaySnapshot,
+    rows: list[dict[str, Any]],
+) -> bool:
+    """Compare represented provider state without discarding ordering or activity fields."""
+    comparison_evidence = getattr(snapshot, "comparison_evidence", None)
+    if comparison_evidence is None:
+        return False
+    expected = json.dumps(
+        _normalize_expected_blocks(rows),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return expected == comparison_evidence
 
 
 def _normalize_expected_blocks(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -339,6 +359,7 @@ def _remote_day_snapshot(
         return RemoteDaySnapshot(
             preserved=ParsedTrainingDay(date=date, body_weight_kg=None),
             has_content=False,
+            comparison_evidence="[]",
         )
 
     exercise_names = {
@@ -367,22 +388,29 @@ def _remote_day_snapshot(
 
         sets = token.get("sets") or []
         set_types = {set_row.get("type") for set_row in sets}
-        if sets and set_types.issubset({1, 2}):
-            continue
-        if not sets or set_types != {0}:
+        if not sets or not set_types.issubset({0, 1, 2}):
             _unrepresentable(date, f"exercise {token.get('e')!r} has unsupported set types")
-
         exercise_id = token.get("e")
         try:
             exercise_name = exercise_names[int(exercise_id)]
         except (KeyError, TypeError, ValueError):
             _unrepresentable(date, f"exercise {exercise_id!r} has no resolvable name")
-        exercises.append(
-            ParsedExercise(
-                name=exercise_name,
-                sets=[_remote_strength_set(date, exercise_id, set_row) for set_row in sets],
-            )
-        )
+        if set_types == {0}:
+            parsed_sets = [
+                _remote_strength_set(date, exercise_id, set_row) for set_row in sets
+            ]
+        elif 0 in set_types:
+            _unrepresentable(date, f"exercise {exercise_id!r} mixes strength and cardio sets")
+        else:
+            if len(sets) != 1:
+                _unrepresentable(
+                    date,
+                    f"cardio exercise {exercise_id!r} has multiple activity rows that cannot be safely matched",
+                )
+            parsed_sets = [
+                _remote_cardio_set(date, exercise_id, set_row) for set_row in sets
+            ]
+        exercises.append(ParsedExercise(name=exercise_name, sets=parsed_sets))
 
     preserved = ParsedTrainingDay(
         date=date,
@@ -393,7 +421,66 @@ def _remote_day_snapshot(
         validate_strength_round_trip(preserved)
     except ValueError as exc:
         _unrepresentable(date, str(exc))
-    return RemoteDaySnapshot(preserved=preserved, has_content=has_content)
+    evidence = json.dumps(
+        _normalize_observed_blocks(day),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return RemoteDaySnapshot(
+        preserved=preserved,
+        has_content=has_content,
+        comparison_evidence=evidence,
+    )
+
+
+def _remote_cardio_set(
+    date: str,
+    exercise_id: object,
+    set_row: dict[str, Any],
+) -> ParsedSetLine:
+    set_type = set_row.get("type")
+    if set_row.get("s") != 1:
+        _unrepresentable(
+            date, f"cardio exercise {exercise_id!r} has grouped sets that cannot be safely preserved"
+        )
+    if set_row.get("r") not in (None, 1):
+        _unrepresentable(date, f"cardio exercise {exercise_id!r} has unsupported repetitions")
+    if set_row.get("c") not in (None, "") and not isinstance(set_row.get("c"), str):
+        _unrepresentable(date, f"cardio exercise {exercise_id!r} has an invalid comment")
+    try:
+        duration_ms = int(set_row["t"])
+    except (KeyError, TypeError, ValueError):
+        _unrepresentable(date, f"cardio exercise {exercise_id!r} has invalid duration")
+    if duration_ms < 1:
+        _unrepresentable(date, f"cardio exercise {exercise_id!r} has invalid duration")
+    if set_type == 1:
+        if set_row.get("d") not in (None, 0) or set_row.get("dunit") not in (None, ""):
+            _unrepresentable(date, f"duration-only cardio {exercise_id!r} has distance metadata")
+        distance = None
+        distance_unit = None
+    elif set_type == 2:
+        if set_row.get("dunit") != "km" or set_row.get("d") is None:
+            _unrepresentable(date, f"distance cardio {exercise_id!r} has unsupported distance units")
+        try:
+            distance_value = Decimal(str(set_row["d"])) / Decimal(10_000_000)
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            _unrepresentable(
+                date, f"distance cardio {exercise_id!r} has invalid distance: {exc}"
+            )
+        if not distance_value.is_finite() or distance_value < 0:
+            _unrepresentable(date, f"distance cardio {exercise_id!r} has invalid distance")
+        distance = float(distance_value)
+        distance_unit = "km"
+    else:
+        _unrepresentable(date, f"cardio exercise {exercise_id!r} has unsupported type {set_type!r}")
+    return ParsedSetLine(
+        set_type=set_type,
+        duration_ms=duration_ms,
+        distance=distance,
+        distance_unit=distance_unit,
+        comment=set_row.get("c") or None,
+    )
 
 
 def _remote_strength_set(

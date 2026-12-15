@@ -543,6 +543,60 @@ def test_remote_day_snapshot_preserves_representable_bodyweight_and_type_zero_st
     assert snapshot.preserved.exercises[0].sets[0].reps == (8, 8, 8)
 
 
+def test_remote_day_snapshot_preserves_representable_cardio_activities():
+    day = {
+        "baseBW": None,
+        "exercises": [{"e": {"id": 30, "name": "Walking"}}],
+        "did": [{
+            "__typename": "JEditorEBlock",
+            "e": 30,
+            "sets": [{
+                "v": 0, "r": 1, "s": 1, "rpe": 0, "lb": 0,
+                "usebw": 0, "type": 2, "t": 600_000,
+                "d": 12_500_000, "dunit": "km", "c": "Older walk context",
+            }],
+        }],
+    }
+    client = WeightxRepsClient(
+        access_token="token-123",
+        session=FakeSession({"data": {"jeditor": day}}),
+    )
+
+    snapshot = client.remote_day_snapshot("2026-06-20")
+
+    exercise = snapshot.preserved.exercises[0]
+    assert exercise.name == "Walking"
+    assert exercise.sets[0].set_type == 2
+    assert exercise.sets[0].duration_ms == 600_000
+    assert exercise.sets[0].distance == 1.25
+    assert exercise.sets[0].distance_unit == "km"
+    assert exercise.sets[0].comment == "Older walk context"
+    assert snapshot.comparison_evidence is not None
+
+
+def test_remote_day_snapshot_rejects_grouped_cardio_before_replacement():
+    day = {
+        "baseBW": None,
+        "exercises": [{"e": {"id": 30, "name": "Walking"}}],
+        "did": [{
+            "__typename": "JEditorEBlock",
+            "e": 30,
+            "sets": [{
+                "v": 0, "r": 1, "s": 2, "rpe": 0, "lb": 0,
+                "usebw": 0, "type": 1, "t": 600_000,
+                "d": None, "dunit": None, "c": None,
+            }],
+        }],
+    }
+    client = WeightxRepsClient(
+        access_token="token-123",
+        session=FakeSession({"data": {"jeditor": day}}),
+    )
+
+    with pytest.raises(RuntimeError, match="grouped sets.*safely preserved"):
+        client.remote_day_snapshot("2026-06-20")
+
+
 def test_remote_day_snapshot_accepts_strength_defaults_omitted_by_api():
     day = {
         "baseBW": None,
