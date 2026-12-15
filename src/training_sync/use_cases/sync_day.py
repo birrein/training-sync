@@ -3,7 +3,6 @@
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +10,10 @@ from training_sync.domain.activity_classification import classify_activity_type
 from training_sync.domain.garmin_activity import GarminActivity
 from training_sync.domain.reconciliation import SyncScope
 from training_sync.garmin.activity import decode_activity
-from training_sync.renderers.garmin_daily import render_training_activities
+from training_sync.renderers.garmin_daily import (
+    activity_daily_objective,
+    render_training_activities,
+)
 from training_sync.renderers.weightxreps_text import (
     DISTANCE_UNIT_KILOMETERS,
     ParsedExercise,
@@ -76,14 +78,29 @@ class SyncResult:
 
 
 class PartialSyncFailure(RuntimeError):
-    def __init__(self, date: str, daily_path: Path, cause: Exception) -> None:
+    def __init__(
+        self,
+        date: str,
+        daily_path: Path,
+        cause: Exception,
+        *,
+        daily_written: bool = True,
+    ) -> None:
         self.date = date
         self.daily_path = daily_path
         self.cause = cause
-        super().__init__(
-            f"Partial sync failure for {date}: daily written to {daily_path}; "
-            f"Weight x Reps failed: {cause}"
-        )
+        self.daily_written = daily_written
+        if daily_written:
+            message = (
+                f"Partial sync failure for {date}: daily written to {daily_path}; "
+                f"Weight x Reps failed: {cause}"
+            )
+        else:
+            message = (
+                f"Partial sync failure for {date}: daily note unchanged at {daily_path}; "
+                f"Weight x Reps failed (remote outcome may be uncertain): {cause}"
+            )
+        super().__init__(message)
 
 
 def build_complete_training_day(
@@ -377,7 +394,9 @@ def _missing_note_activities(
     date: str,
     activities: Sequence[GarminActivity],
 ) -> list[GarminActivity]:
-    existing_entries: list[tuple[str, str, ParsedExercise | None, str | None]] = []
+    existing_entries: list[
+        tuple[str, str, tuple[str | None, str] | None, str | None]
+    ] = []
     current_titles = {activity.name for activity in activities}
     entries = re.finditer(
         r"(?ms)^- (?P<title>[^\r\n]+)\r?\n(?P<body>.*?)(?=^- [^\r\n]*(?:\r?\n)|\Z)",
@@ -407,8 +426,8 @@ def _missing_note_activities(
             (line[1:] for line in code.group("content").splitlines() if line.startswith("#")),
             None,
         )
-        exercise = _note_activity_objective(code.group("content"), tag)
-        existing_entries.append((entry.group("title"), parsed.date, exercise, tag))
+        objective = _note_activity_objective(code.group("content"))
+        existing_entries.append((entry.group("title"), parsed.date, objective, tag))
 
     consumed: set[int] = set()
     represented = [False] * len(activities)
@@ -449,63 +468,29 @@ def _missing_note_activities(
 
 
 def _note_activity_objective(
-    content: str, tag: str | None
-) -> ParsedExercise | None:
+    content: str,
+) -> tuple[str | None, str] | None:
     duration_match = re.search(
-        r"(?m)^@ Duration: ([0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9])\r?$", content
+        r"(?m)^@ Duration: (?P<duration>[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9])\r?$",
+        content,
     )
-    if tag is None or duration_match is None:
+    if duration_match is None:
         return None
-    hours, minutes, seconds = duration_match.group(1).split(":")
-    duration_ms = int(
-        (Decimal(hours) * 3600 + Decimal(minutes) * 60 + Decimal(seconds)) * 1000
-    )
     distance_match = re.search(
-        r"(?m)^(?P<distance>[0-9]+(?:\.[0-9]+)?)km\r?$", content
+        r"(?m)^(?P<distance>[0-9]+(?:\.[0-9]+)?km)\r?$", content
     )
-    distance = float(distance_match.group("distance")) if distance_match else None
-    return ParsedExercise(
-        name=tag,
-        sets=[
-            ParsedSetLine(
-                set_type=2 if distance is not None else 1,
-                duration_ms=duration_ms,
-                distance=distance,
-                distance_unit=DISTANCE_UNIT_KILOMETERS if distance is not None else None,
-            )
-        ],
-    )
-
-
-def _activity_note_objective(activity: GarminActivity) -> ParsedExercise:
-    tag = classify_activity_type(activity.type_key).daily_tag
-    exercise = _activity_exercise(activity)
-    if exercise is not None:
-        return ParsedExercise(name=tag, sets=exercise.sets)
-    has_distance = activity.distance_m is not None
-    return ParsedExercise(
-        name=tag,
-        sets=[
-            ParsedSetLine(
-                set_type=2 if has_distance else 1,
-                duration_ms=activity.duration_ms,
-                distance=activity.distance_m / 1000 if has_distance else None,
-                distance_unit=DISTANCE_UNIT_KILOMETERS if has_distance else None,
-            )
-        ],
-    )
+    distance = distance_match.group("distance") if distance_match else None
+    return distance, duration_match.group("duration")
 
 
 def _existing_activity_matches(
     activity: GarminActivity,
-    existing: ParsedExercise | None,
+    existing: tuple[str | None, str] | None,
     existing_tag: str | None,
 ) -> bool:
-    expected = _activity_note_objective(activity)
     return (
         existing_tag == classify_activity_type(activity.type_key).daily_tag
-        and existing is not None
-        and _same_activity_objective(existing, expected, None)
+        and existing == activity_daily_objective(activity)
     )
 
 
@@ -543,6 +528,7 @@ def apply_sync_plan(plan: SyncPlan, *, deps: SyncDependencies) -> SyncResult:
             f"Weight x Reps day changed after sync preflight for {plan.date}; "
             "no destinations were written"
         )
+    daily_written = plan.updated_daily.encode("utf-8") != plan.original_daily_bytes
     write_daily(plan)
     rows = list(plan.weightxreps_rows)
     if plan.remote_is_noop:
@@ -559,7 +545,12 @@ def apply_sync_plan(plan: SyncPlan, *, deps: SyncDependencies) -> SyncResult:
         deps.weightxreps.save_jeditor(rows)
         deps.weightxreps.verify_day(plan.date, rows)
     except Exception as cause:
-        raise PartialSyncFailure(plan.date, plan.daily_path, cause) from cause
+        raise PartialSyncFailure(
+            plan.date,
+            plan.daily_path,
+            cause,
+            daily_written=daily_written,
+        ) from cause
     return SyncResult(
         date=plan.date,
         daily_path=plan.daily_path,

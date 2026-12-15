@@ -258,6 +258,68 @@ def test_sync_fixture_append_preserves_note_and_remote_state_then_second_run_is_
     assert deps.weightxreps.verify_calls == 1
 
 
+def test_fixture_sync_reuses_rounded_note_objective_on_second_run(monkeypatch, tmp_path):
+    deps, daily, _original, _fixture, prefix, suffix, _running, cycling = (
+        _snapshot_fixture_dependencies(tmp_path)
+    )
+    cycling["distance"] = 5003.2
+    cycling["duration"] = 1800.123
+
+    first = sync_day(DATE, yes=True, deps=deps)
+    first_bytes = daily.read_bytes()
+    first_mtime = daily.stat().st_mtime_ns
+    saves_before_second = [call for call in deps.weightxreps.writes if call[0] == "save"]
+    verifies_before_second = deps.weightxreps.verify_calls
+    cycling_row = next(row for row in saves_before_second[0][1] if row.get("eid") == 40)
+    cycling_set = cycling_row["erows"][0]
+
+    assert first.daily_noop is False
+    assert b"5.00km\r\n@ Duration: 00:30:00.1" in first_bytes
+    assert first_bytes.startswith(prefix) and first_bytes.endswith(suffix)
+    assert b"> Preserve this run context verbatim\r\n" in first_bytes
+    assert cycling_set["t"] == 1_800_123
+    assert cycling_set["d"] == {"val": 50_032_000, "unit": "km"}
+
+    second = sync_day(DATE, yes=True, deps=deps)
+
+    assert second.daily_noop is True
+    assert second.remote_noop is True
+    assert daily.read_bytes() == first_bytes
+    assert daily.stat().st_mtime_ns == first_mtime
+    assert len([call for call in deps.weightxreps.writes if call[0] == "save"]) == 1
+    assert deps.weightxreps.verify_calls == verifies_before_second == 1
+
+
+def test_remote_failure_when_note_is_already_current_does_not_claim_daily_was_written(tmp_path):
+    recorded = activity(101, f"{DATE} 07:00:00", "running")
+    rendered = render_training_activities(
+        DATE, [GarminActivity.from_garmin(recorded)]
+    )
+    content = rendered + "\n> Keep this existing context"
+    cause = RuntimeError("connection lost after request")
+    deps, daily = fake_dependencies(
+        tmp_path,
+        activities=[recorded],
+        daily_content=content,
+        save_error=cause,
+    )
+    original = daily.read_bytes()
+    original_mtime = daily.stat().st_mtime_ns
+
+    with pytest.raises(PartialSyncFailure) as exc:
+        sync_day(DATE, yes=True, deps=deps)
+
+    assert exc.value.daily_written is False
+    assert str(exc.value) == (
+        f"Partial sync failure for {DATE}: daily note unchanged at {daily}; "
+        "Weight x Reps failed (remote outcome may be uncertain): connection lost after request"
+    )
+    assert daily.read_bytes() == original
+    assert daily.stat().st_mtime_ns == original_mtime
+    assert len(deps.weightxreps.writes) == 1
+    assert deps.weightxreps.writes[0][0] == "save"
+
+
 def test_preflight_fails_closed_on_same_title_existing_activity_with_changed_objective(tmp_path):
     recorded = activity(101, f"{DATE} 07:00:00", "running")
     recorded["activityName"] = "Morning Run"
@@ -781,9 +843,11 @@ def test_apply_wraps_save_error_after_preserving_written_daily(tmp_path):
     assert exc.value.date == DATE
     assert exc.value.daily_path == daily
     assert exc.value.cause is cause
-    assert DATE in str(exc.value)
-    assert str(daily) in str(exc.value)
-    assert "remote save unavailable" in str(exc.value)
+    assert exc.value.daily_written is True
+    assert str(exc.value) == (
+        f"Partial sync failure for {DATE}: daily written to {daily}; "
+        "Weight x Reps failed: remote save unavailable"
+    )
     assert daily.read_text(encoding="utf-8") == plan.updated_daily
 
 

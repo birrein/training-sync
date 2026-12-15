@@ -217,7 +217,9 @@ def test_sync_day_cli_reports_projection_diagnostics_and_full_noop(monkeypatch, 
     monkeypatch.setattr(cli, "load_tokens", lambda path: tokens)
     monkeypatch.setattr(cli, "weightxreps_token_path", lambda: tmp_path / "token.json")
     monkeypatch.setattr(cli, "vault_root", lambda: tmp_path / "vault")
+    monkeypatch.setattr(cli, "weightxreps_exercise_mapping_path", lambda: tmp_path / "mappings.json")
     monkeypatch.setattr(cli, "build_weightxreps_client", lambda *args: object())
+    monkeypatch.setattr(cli, "get_client", lambda: object())
     monkeypatch.setattr(cli, "load_weightxreps_user_id", lambda: None)
     monkeypatch.setattr(cli, "load_exercise_mappings", lambda path: [])
     monkeypatch.setattr(
@@ -254,7 +256,9 @@ def test_sync_day_cli_reports_actionable_partial_failure(monkeypatch, tmp_path, 
     monkeypatch.setattr(cli, "load_tokens", lambda path: tokens)
     monkeypatch.setattr(cli, "weightxreps_token_path", lambda: tmp_path / "token.json")
     monkeypatch.setattr(cli, "vault_root", lambda: tmp_path / "vault")
+    monkeypatch.setattr(cli, "weightxreps_exercise_mapping_path", lambda: tmp_path / "mappings.json")
     monkeypatch.setattr(cli, "build_weightxreps_client", lambda *args: object())
+    monkeypatch.setattr(cli, "get_client", lambda: object())
     monkeypatch.setattr(cli, "load_weightxreps_user_id", lambda: None)
     monkeypatch.setattr(cli, "load_exercise_mappings", lambda path: [])
     monkeypatch.setattr(
