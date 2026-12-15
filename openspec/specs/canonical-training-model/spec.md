@@ -38,7 +38,7 @@ The system SHALL preserve ordered exercises and sets, set role, repetitions, and
 - **THEN** the canonical strength session preserves their order and distinct load and set roles without inventing kilograms for non-mass work
 
 ### Requirement: Preserve effort at its observed scope
-The system MUST represent RIR or RPE at set, exercise, or session scope with provenance and MUST NOT silently expand an observation to a more granular scope. A parsed physical set MUST store at most one tagged effort value (exact RIR, lower-bound RIR, or historical exact RPE); absence MUST remain distinct from RIR 0. The legacy `ParsedSetLine.rpe` constructor argument and read accessor MUST map to one canonical effort value, not a duplicate compatibility field. A set-attached observation is exposed as `set_effort`; historical RPE on a consolidated row remains row-scoped and MUST NOT be presented as effort for each physical set. A completed set's role MUST remain unknown unless explicitly marked `@warmup`; warm-up MUST be effort-free.
+The system MUST represent effort at set, exercise, or session scope with provenance and MUST NOT expand it to a more granular scope. Each parsed physical set MUST store at most one tagged exact RIR, lower-bound RIR, or historical exact RPE; absence MUST remain distinct from RIR 0. A completed set's role MUST remain unknown unless explicitly marked `@warmup`; warm-up MUST be effort-free.
 
 #### Scenario: RIR and warm-up annotations are parsed per physical set
 - **WHEN** a daily strength line ends in `@0 rir`, `@4+ rir`, historical RPE, or `@warmup`
@@ -54,8 +54,8 @@ The system MUST represent RIR or RPE at set, exercise, or session scope with pro
 - **AND** ambiguous spaced `~comment~...` text is preserved literally by default; only callers that know a block came from the earlier renderer may explicitly opt into read-only decoding, which places decoded text in the comment and never interprets it as effort or role
 
 #### Scenario: Consolidated legacy rows remain unmarked
-- **WHEN** a legacy row consolidates multiple physical repetitions without effort or role
-- **THEN** the parser preserves its order and multiplicity; an effort- or warm-up-marked consolidated row is rejected
+- **WHEN** a legacy row consolidates multiple physical sets without an annotation, or with historical RPE
+- **THEN** the parser preserves order and multiplicity; historical RPE remains row-scoped, while new RIR or warm-up markers on consolidated rows are rejected
 
 #### Scenario: Exercise-level RIR is supplied
 - **WHEN** the user reports `chin-up RIR 1` for the exercise but not for each set
@@ -68,6 +68,41 @@ The system MUST represent RIR or RPE at set, exercise, or session scope with pro
 #### Scenario: Global RPE is supplied
 - **WHEN** the user reports a global session RPE
 - **THEN** the system stores it separately from exercise or set effort and separately from Feel or recovery
+
+### Requirement: Preserve historical RPE compatibility
+
+The legacy `ParsedSetLine.rpe` constructor argument and read accessor MUST map
+to one canonical effort value, not duplicate storage. Set-attached effort MUST
+be exposed as `set_effort`; consolidated historical RPE MUST remain row-scoped.
+
+#### Scenario: Consolidated legacy RPE stays row-scoped
+- **WHEN** a legacy consolidated row carries RPE
+- **THEN** it is not presented as effort on each expanded physical set
+
+### Requirement: Capture subjective set effort without inference
+
+The supported workflow MUST record user-reported RIR in the Obsidian daily
+strength block and assign it to a known effective set. Garmin completed-set
+import and planning-table ingestion/pairing are not implemented. Fitbod/import
+compatibility MUST NOT be treated as a current subjective RIR source.
+
+#### Scenario: Set effort is user reported
+- **WHEN** the user provides RIR for a known completed effective set
+- **THEN** the daily block records it on that set without inferring neighboring values or matching from a plan
+
+#### Scenario: Garmin or a plan lacks set-level evidence
+- **WHEN** only Garmin activity summaries or planning-table entries are available
+- **THEN** the workflow does not claim automated set import or planned-to-executed pairing
+
+### Requirement: Validate RIR lexical form
+
+Exact and lower-bound RIR syntax MUST use ASCII whole digits 0–999, with one
+optional terminal `+`. Decimal, signed, exponent, and non-ASCII digit forms are
+invalid; historical fractional RPE remains supported.
+
+#### Scenario: Exact and lower-bound values preserve their meaning
+- **WHEN** the parser reads `@0 rir` or `@4+ rir`
+- **THEN** it stores exact zero or lower-bound four respectively, distinct from omission
 
 ### Requirement: Resolve authority by field and retain provenance
 The system MUST prefer an explicit current user correction, use verified Garmin execution for completed objective data, use vault evidence for subjective context, and MUST surface unresolved material conflicts instead of silently choosing a destination replica.

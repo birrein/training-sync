@@ -77,8 +77,12 @@ The system MUST read the daily note from one byte snapshot, retain the observed 
 
 ### Requirement: Retain the daily on remote failure
 
-The system SHALL update the daily before Weight x Reps and MUST retain the updated daily when the remote write or read-back verification fails.
+The system SHALL update the daily before Weight x Reps and MUST retain the updated daily when the remote write or read-back verification fails. Strength reconciliation MUST preserve explicit local per-set effort, warm-up markers, comments, and same-day activities when the remote snapshot supplies only a last-set effort or omits subjective fields. It MUST NOT infer Garmin set-level effort or planned-to-executed pairing from activity summaries or planning tables.
 
 #### Scenario: Weight x Reps fails after daily update
 - **WHEN** all preflight checks pass, the daily additions succeed, and Weight x Reps then fails
 - **THEN** the command reports a partial failure, preserves the updated daily, and directs the operator to inspect remote state before retrying
+
+#### Scenario: Local per-set evidence is more precise than remote last-set effort
+- **WHEN** Garmin provides objective execution, the daily has user-reported effort on known effective sets, and Weight x Reps has effort only on the final physical set
+- **THEN** sync retains the local set-level values and daily comments, preserves same-day cardio, projects only safe remote-compatible effort, and reports incompatible effort as a preflight conflict without writing

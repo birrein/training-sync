@@ -127,15 +127,13 @@ write.
 
 ### Requirement: Project effort by physical set
 
-The system MUST build the provider projection from ordered physical sets and
-project each compatible exact set effort only onto its corresponding WxR row.
-Exact RIR converts to `10 - RIR` only when the result is exactly within 1–10 in
-half-step increments. Compatible exact historical set RPE is retained. Missing,
-lower-bound, out-of-range, off-step, warm-up and historical row-scoped RPE
-values MUST NOT be invented or assigned to physical sets. Effort-bearing rows
-MUST use `s: 1`; physical order and multiplicity MUST be preserved. Equivalent
-adjacent unmarked sets may remain consolidated, while incompatible or
-nonrepresentable sets remain correctly ordered without fabricated comments.
+The system MUST project compatible exact effort only onto its corresponding
+ordered physical set. Exact RIR converts to `10 - RIR` only when the result is
+exactly within 1–10 in half-step increments; compatible historical set RPE is
+retained. Missing, lower-bound, nonrepresentable, warm-up and historical
+row-scoped RPE MUST NOT be assigned to physical sets. Effort-bearing rows MUST
+use `s: 1`, with physical order and multiplicity preserved; unmarked equivalent
+sets may remain consolidated.
 
 #### Scenario: Repeated physical sets retain distinct effort
 
@@ -158,6 +156,15 @@ nonrepresentable sets remain correctly ordered without fabricated comments.
 - **THEN** its physical sets remain in the projection without attributed RPE
 - **AND** preview identifies that the historical value cannot be assigned to a
   physical set
+
+### Requirement: Keep completed warm-up role local
+
+WxR has no warm-up role field. The system MUST retain explicit warm-up role
+locally and MUST NOT encode it as a provider type or comment.
+
+#### Scenario: Warm-up role has no remote representation
+- **WHEN** a local physical set is explicitly marked warm-up
+- **THEN** its ordered physical row remains in provider output without RPE or a role surrogate
 
 ### Requirement: Report the verified Weight x Reps journal URL
 

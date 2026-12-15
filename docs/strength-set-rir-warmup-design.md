@@ -12,7 +12,7 @@ The daily strength parser currently supports set-level WxR RPE but has no set-le
 
 - `src/training_sync/domain/training.py` has `ParsedSetLine.rpe`, generic immutable `EffortObservation` with scope/provenance, and strength value types. Generic observations are not currently attached to parsed physical set lines.
 - `src/training_sync/renderers/weightxreps_text.py` parses/renders the daily strength grammar, handles RPE, and validates round-trip.
-- `src/training_sync/weightxreps/jeditor.py` projects sets and restricts effort to the final single physical set.
+- `src/training_sync/weightxreps/jeditor.py` projects compatible effort per physical set; effort-bearing provider rows remain single sets.
 - `src/training_sync/weightxreps/client.py` requests and normalizes RPE for read-back; remote snapshots expand consolidated counts into repeated local reps.
 - `src/training_sync/use_cases/sync_day.py` preflights, resolves exercise IDs, reconciles literal set lists, rebuilds the daily block, writes local before remote, then verifies. A provider failure after local write is a partial result, not a distributed transaction.
 - `src/training_sync/vault/training_block.py` strips section whitespace during extraction/replacement; byte preservation needs deliberate design.
@@ -20,7 +20,7 @@ The daily strength parser currently supports set-level WxR RPE but has no set-le
 - `src/training_sync/garmin/import_strength.py:73-88` calls the existing `get_activity_exercise_sets` client method for import verification/preservation. This establishes client/endpoint plumbing, not the semantics or completeness of completed-event set payloads, role classification, or safe pairing to daily-note sets. Normal `sync` does not currently use this method as a set normalizer.
 - `src/training_sync/garmin/activity.py` decodes activity-list summaries (metrics/metadata), not set-level evidence.
 - `src/training_sync/data/exercise_catalog.toml` is the shared exercise identity source; no second alias table should be introduced.
-- Active specs: `openspec/specs/canonical-training-model/spec.md` defines effort scopes/provenance; `openspec/specs/weightxreps-cardio-sync/spec.md` currently specifies final-physical-set effort and rejects consolidated effort. Reconcile/update them in the approved implementation slices.
+- Active specs: `openspec/specs/canonical-training-model/spec.md` defines effort scopes/provenance; `openspec/specs/weightxreps-cardio-sync/spec.md` specifies per-physical-set effort projection and keeps historical consolidated RPE row-scoped. Reconcile/update them in the approved implementation slices.
 
 The supplied read-only review of private materials is represented here only as aggregate evidence: 7 exercise headings, 20 physical sets, 2 warm-ups, 18 effective sets, 18 sets with RIR notation (17 exact and one lower bound). Earlier material uses set-level RPE; a planning table includes lower-bound and missing markers and a planned/executed load difference. No actual session content, private location, identifiers, dates, exercises, or loads are reproduced. These observations are not proof that every series can be matched automatically.
 
@@ -43,11 +43,11 @@ These sources establish public format capacity, not live-account behavior. No li
 
 ## Scope and exclusions
 
-**Approved scope:** manual daily-block capture/round-trip; typed set effort/role; WxR projection and read-back; `training-sync sync DATE [--yes]` preflight/reconciliation and reporting; compatibility docs/specs/skills. This is one user-visible feature; its first two engineering slices are not separately enabled flows.
+**Approved scope:** manual daily-block capture/round-trip; typed set effort/role; WxR projection and read-back; `training-sync sync DATE [--yes]` preflight/reconciliation and reporting; compatibility docs/specs/skills. The operating workflow remains manual: Garmin is the objective source, the user reports RIR in the daily strength block, and the user assigns it to the known effective set. No automated Garmin set import or planning-table ingestion/pairing is implemented. Fitbod import compatibility is legacy and Fitbod is not the current subjective RIR source. This is one user-visible feature; its first two engineering slices are not separately enabled flows.
 
 **Excluded:** planning-table automation now; private-note edits; automatic Garmin completed-set classification; bulk migration; new dependencies or persistence layer; Rust/GPUI; changes to session RPE, Feel, recovery, or load-basis semantics; live account writes as routine tests.
 
-Manual input may be informed by an already-recorded Garmin activity only when the authorized objective set observations have been read and verified through the existing client path, with their event semantics reviewed. Otherwise enter only what is actually known in the daily block; never synthesize set order, RIR, role, or pairing from activity summaries. Planning-table-to-execution import remains a separate future approval.
+Manual input uses Garmin for verified objective execution, but the existing activity client path is not an implemented automated set importer. The user reports subjective effort in the daily block and assigns it to the known effective set; enter only what is actually known. Never synthesize set order, RIR, role, or planned-to-executed pairing from activity summaries or a planning table. Planning-table ingestion remains a separate future approval. Fitbod-based import compatibility does not make Fitbod a current RIR source.
 
 A future table importer must use the shared exercise catalog and effective-set ordinal, bind date/session identity, require explicit role evidence, and retain planned/executed order and load separately. It must treat blank/unknown fields as unknown (never RIR); reject or report reordered, extra, omitted, partial, or conflicting submitted/executed sets rather than guessing; and preserve unilateral series as one bilateral physical series only when explicit pairing evidence proves both extremities belong together. Count paired reps/load per side once, not twice. A planned-vs-executed load difference alone is not proof of conflicting objective executions; conflict means incompatible claims about the same execution. Ambiguous or partial matches fail closed.
 
@@ -59,7 +59,7 @@ A future table importer must use the shared exercise catalog and effective-set o
 4. **One terminal marker:** a set line can have at most one recognized terminal marker: one effort token (`@0 rir`, `@4+ rir`, or existing RPE form) OR one warm-up token `@warmup`. A non-effort set may explicitly use `@warmup`; do not introduce `@work` syntax unless separately approved. `@warmup` with any effort, two effort tokens, or repeated role token is contradictory and rejected. Legacy inline comments remain valid unless they form a recognized conflicting terminal marker.
 5. **Warm-up meaning:** RIR implies effective work and therefore conflicts with warm-up. Warm-up has no effort annotation. Unmarked history stays unknown/unmarked, never silently becomes work or warm-up.
 6. **Diagnostics and synthetic rejection patterns:** errors identify exercise, physical-set index, note line, and expected forms. Public-interface tests must include these exact annotation patterns on otherwise valid synthetic set lines (using neutral synthetic weights/reps): `@ 1 rir @warmup` (effort plus warm-up), `@warmup @1 rir` (warm-up plus effort), `@1 rir @2 rpe` (two efforts), `@1 rir @2 rir` (two RIR tokens), `@warmup @warmup` (duplicate role), `@-1 rir`, `@2.5 rir`, `@1e2 rir`, `@١ rir` (non-ASCII digit), and `@1000 rir`. Each fails with contextual diagnostics before any write. Accepted controls include `@0 rir`, `@ 1 rir`, `@4+ rir`, `@warmup`, plus ordinary legacy comments containing `@` that do not end in a recognized marker.
-7. **Consolidation:** preserve existing safe consolidated legacy rows with multiplicity/order. Reject any effort on a consolidated row; never spread it over physical sets. For any effort projection emit one `s=1` provider row per physical set. Reject consolidated warm-up lines with guidance until unambiguous semantics are designed.
+7. **Consolidation:** preserve existing safe consolidated legacy rows with multiplicity/order. Reject new RIR or warm-up markers on consolidated rows; retain historical consolidated RPE as parseable row-scoped evidence and never spread it over physical sets. For any per-set effort projection emit one `s=1` provider row per physical set. Reject consolidated warm-up lines with guidance until unambiguous semantics are designed.
 8. **Projection:** exact RIR `n` may map to RPE `10-n` only if the result is in the public client envelope 1–10 by 0.5. Lower bounds and out-of-envelope values are omitted with explicit reasons; do not clamp or silently lose precision. Historical RPE remains RPE, never reverse-converted. WxR has no role field; warm-up role is locally retained but omitted remotely, not encoded as a type/comment surrogate.
 9. **Read-back:** normalize remote RPE omission/zero only at adapter boundary. Verify ordered expanded physical sets, reps, load representation, projected effort, and unaffected activity fields. This verifies provider projection, not local note equality or warm-up role.
 10. **Preflight:** all validation, matching, and projection checks complete before mutation. Preview performs no writes. Invalid/ambiguous data leaves both destinations and mutation counters unchanged.
@@ -86,7 +86,7 @@ A future table importer must use the shared exercise catalog and effective-set o
 
 - Lines without recognized effort/role markers remain legacy/unmarked; ordinary inline comments retain current behavior.
 - Existing RPE stays RPE and retains current accepted parser syntax. Projection range is evaluated separately and must not silently clamp or lose precision.
-- Consolidated rows without effort remain supported and compare by expanded order/multiplicity. Effort-bearing consolidated rows fail closed.
+- Consolidated rows without effort remain supported and compare by expanded order/multiplicity. New RIR/warm-up annotations on consolidated rows fail closed; historical consolidated RPE remains readable as row-scoped evidence and is never attributed to physical sets.
 - Existing planned sets with omitted role continue to mean planned `work`; that convention does not default completed historical sets to work.
 - Only remote read-back maps omitted/zero RPE to absence. Local effort is not rewritten to provider sentinels.
 - Existing `sync` target scope remains vault and WxR.
@@ -104,7 +104,7 @@ A future table importer must use the shared exercise catalog and effective-set o
 
 - Resolve canonical exercise identity through the shared catalog/mapping; match occurrence/order and expanded objective sequence one-to-one. Compare reps and provider load representation (including bodyweight semantics). No weight-only matching and no remote overwrite of local execution.
 - Local exact RIR with equivalent convertible remote RPE is compatible; retain local RIR and projected RPE. Remote absence can be filled in the outbound projection.
-- Remote-only effort on an objectively matched local set may remain remote when local effort is absent; do not fill the local blank. Preserve existing remote-only exercise behavior.
+- Remote-only effort on an objectively matched local set may remain remote when local effort is absent; do not fill the local blank. Preserve existing remote-only exercise behavior. A remote last-set-only observation does not overwrite known local per-set RIR, and missing remote effort does not conflict with local evidence. Preserve same-day cardio and personal daily comments while reconciling strength.
 - Lower-bound, out-of-envelope, and warm-up evidence is omitted from WxR with preview explanation; it is not deleted locally.
 - Provably incompatible remote effort conflicts. A lower bound must be evaluated against the set of exact values consistent with its bound after the declared mapping; plausibility alone is not equivalence. If a changed projection would omit prior nonzero remote effort, report that loss and require the established replacement confirmation.
 - WxR's absent role is not itself a conflict. A local warm-up paired with remote nonzero RPE is a safety conflict: do not silently treat the remote effort as the warm-up's effort or erase it. Surface it for resolution before writes.
@@ -132,7 +132,7 @@ Implementation test plan: test first through public parser/renderer, preview, CL
 
 ## Risks
 
-- RIR-to-RPE is convention-based, not identity; original metric must remain locally authoritative.
+- RIR-to-RPE is convention-based, not identity; original metric must remain locally authoritative. Advice may compare effort distributions and comparable sets, but must not infer objective load or session feelings from RIR; explicit warm-ups are excluded from working progression and unknown roles remain unknown.
 - WxR's public compatibility envelope may change and does not prove live behavior.
 - WxR cannot store warm-up role; role omission is expected, while nonzero remote effort paired with local warm-up is a conflict requiring resolution.
 - Existing literal-list merge and whitespace stripping need narrowly scoped improvements.
