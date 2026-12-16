@@ -717,7 +717,7 @@ def test_rdl_transition_rest_is_preserved_after_final_set_before_next_exercise()
     ]
     assert steps[5]["endConditionValue"] == 165
     assert steps[6]["exerciseName"] == "BARBELL_HIP_THRUST_WITH_BENCH"
-    assert steps[5]["description"] == "Rest 165 seconds before Barbell Hip Thrust with Bench"
+    assert steps[5]["description"] == "Rest 165 seconds after Romanian Deadlift"
 
 
 def test_unilateral_sets_are_combined_by_default_and_rest_after_both_sides():
@@ -1642,3 +1642,94 @@ def test_dragon_flag_uses_catalog_substitute_and_preserves_instruction_in_descri
     assert step["weightUnit"] is None
     assert "originalExerciseName" not in step
     assert all(fragment in step["description"] for fragment in expected["descriptionIncludes"])
+
+
+def test_repeat_group_rest_descriptions_distinguish_shared_inter_set_and_transition_rests():
+    plan = planned_workout_from_dict(
+        strength_plan(
+            [
+                {
+                    "name": "Barbell Back Squat",
+                    "sets": [set_with_load(9, 71), set_with_load(9, 71), set_with_load(9, 71)],
+                    "rest_between_sets": {"until": "time", "seconds": 180},
+                    "rest_after_exercise": {"until": "time", "seconds": 180},
+                },
+                {
+                    "name": "Dumbbell Bulgarian Split Squat",
+                    "sets": [set_with_load(11, 14, "per_hand"), set_with_load(11, 14, "per_hand")],
+                    "rest_between_sets": {"until": "time", "seconds": 90},
+                    "rest_after_exercise": {"until": "time", "seconds": 120},
+                },
+                {
+                    "name": "Cable Crunch",
+                    "sets": [set_with_load(15, 35), set_with_load(15, 35)],
+                    "rest_between_sets": {"until": "time", "seconds": 75},
+                    "rest_after_exercise": {"until": "time", "seconds": 75},
+                },
+            ]
+        )
+    )
+
+    projection = project_planned_workout(plan)
+    squat_group, bulgarian_group, bulgarian_transition, crunch_group = payload_steps(projection)
+
+    assert squat_group["skipLastRestStep"] is False
+    assert squat_group["workoutSteps"][1]["description"] == "Rest 180 seconds after Barbell Back Squat"
+
+    assert bulgarian_group["skipLastRestStep"] is True
+    assert (
+        bulgarian_group["workoutSteps"][1]["description"]
+        == "Rest 90 seconds between sets of Dumbbell Bulgarian Split Squat"
+    )
+    assert bulgarian_transition["description"] == "Rest 120 seconds before Cable Crunch"
+
+    assert crunch_group["skipLastRestStep"] is False
+    assert crunch_group["workoutSteps"][1]["description"] == "Rest 75 seconds after Cable Crunch"
+
+    # Expanded preview steps match the watch's decoded repeat-group descriptions.
+    squat_rests = [step["description"] for step in projection.steps[1:6:2]]
+    assert squat_rests == [
+        "Rest 180 seconds after Barbell Back Squat",
+        "Rest 180 seconds after Barbell Back Squat",
+        "Rest 180 seconds after Barbell Back Squat",
+    ]
+    bulgarian_rests = [step["description"] for step in projection.steps[7:10:2]]
+    assert bulgarian_rests == [
+        "Rest 90 seconds between sets of Dumbbell Bulgarian Split Squat",
+        "Rest 120 seconds before Cable Crunch",
+    ]
+
+
+def test_split_repeat_groups_in_same_exercise_keep_inter_set_rest_description():
+    plan = planned_workout_from_dict(
+        strength_plan(
+            [
+                {
+                    "name": "Barbell Back Squat",
+                    "sets": [
+                        set_with_load(10, 53),
+                        set_with_load(10, 53),
+                        set_with_load(10, 54),
+                        set_with_load(10, 54),
+                    ],
+                    "rest_between_sets": {"until": "time", "seconds": 120},
+                    "rest_after_exercise": {"until": "time", "seconds": 180},
+                }
+            ]
+        )
+    )
+
+    projection = project_planned_workout(plan)
+    first_group, second_group, final_rest = payload_steps(projection)
+
+    assert first_group["skipLastRestStep"] is False
+    assert (
+        first_group["workoutSteps"][1]["description"]
+        == "Rest 120 seconds between sets of Barbell Back Squat"
+    )
+    assert second_group["skipLastRestStep"] is True
+    assert (
+        second_group["workoutSteps"][1]["description"]
+        == "Rest 120 seconds between sets of Barbell Back Squat"
+    )
+    assert final_rest["description"] == "Rest 180 seconds after Barbell Back Squat"
