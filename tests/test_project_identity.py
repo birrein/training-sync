@@ -8,7 +8,7 @@ def test_pyproject_exposes_only_training_sync_identity():
     lock = tomllib.loads((project_root / "uv.lock").read_text(encoding="utf-8"))
 
     assert metadata["name"] == "training-sync"
-    assert metadata["version"] == "2.0.0"
+    assert metadata["version"] == "2.1.0"
     locked_project = next(package for package in lock["package"] if package["name"] == metadata["name"])
     assert locked_project["version"] == metadata["version"]
     assert metadata["requires-python"] == ">=3.12"
