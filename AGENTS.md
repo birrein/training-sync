@@ -34,6 +34,9 @@ Graphify is disabled in this workspace. Do not run its CLI, query or update its 
 
 ## Garmin strength workout prescriptions
 
+- Before authoring or publishing planned workout JSON, consult
+  [the Planned Workout JSON Contract](docs/planned-workout-json.md) for exact
+  `schema_version: 1` fields, rest/warmup structure, and CLI commands.
 - Incorporate approach/warm-up sets only when the user explicitly requests them;
   do not add them automatically while planning or publishing a routine. For
   requested exercise-specific approaches, use set `role: "warmup"` so Garmin

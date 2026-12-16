@@ -3,6 +3,7 @@
   "key": "lower-body-2-2026-09-13",
   "name": "Lower Body 2",
   "sport": "strength_training",
+  "context": "indoor",
   "warmup": {
     "until": "lap",
     "description": "8-10 min; advance manually"
@@ -11,20 +12,34 @@
     {
       "name": "Romanian Deadlift",
       "sets": [
-        {"reps": 10, "load": {"kind": "mass", "kg": 83, "basis": "total"}},
-        {"reps": 10, "load": {"kind": "mass", "kg": 83, "basis": "total"}, "repeat": 2}
+        {"role": "warmup", "reps": 6, "load": {"kind": "mass", "kg": 50, "basis": "total"}}
+      ],
+      "rest_after_exercise": {"until": "time", "seconds": 90}
+    },
+    {
+      "name": "Romanian Deadlift",
+      "sets": [
+        {"reps": 10, "load": {"kind": "mass", "kg": 83, "basis": "total"}, "repeat": 3}
       ],
       "rest_between_sets": {"until": "time", "seconds": 165},
-      "rest_after_exercise": {"until": "time", "seconds": 165}
+      "rest_after_exercise": {"until": "time", "seconds": 180}
+    },
+    {
+      "name": "Body-weight Dip",
+      "sets": [
+        {"reps": 10, "load": {"kind": "bodyweight"}, "repeat": 2}
+      ],
+      "rest_between_sets": {"until": "time", "seconds": 120},
+      "rest_after_exercise": {"until": "time", "seconds": 120}
     },
     {
       "name": "Dumbbell Lateral Raise",
       "sets": [
-        {"reps": 12, "load": {"kind": "mass", "kg": 10, "basis": "per_hand"}, "description": "warm-up"},
-        {"reps": 15, "load": {"kind": "mass", "kg": 12.5, "basis": "per_hand"}, "repeat": 2}
+        {"role": "warmup", "reps": 10, "load": {"kind": "mass", "kg": 5, "basis": "per_hand"}},
+        {"reps": 14, "load": {"kind": "mass", "kg": 6.5, "basis": "per_hand"}, "repeat": 2}
       ],
       "rest_between_sets": {"until": "time", "seconds": 75},
-      "rest_after_exercise": {"until": "time", "seconds": 75}
+      "rest_after_exercise": {"until": "time", "seconds": 60}
     }
   ]
 }

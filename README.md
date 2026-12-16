@@ -325,6 +325,8 @@ training-sync garmin workout preview examples/planned-cycling.json
 training-sync garmin workout preview examples/planned-running-power.json
 ```
 
+See [Planned Workout JSON Contract](docs/planned-workout-json.md) for the complete `schema_version: 1` field reference, strength/endurance examples, and CLI workflow.
+
 For non-strength plans, preview remains fully offline. A strength preview may
 fetch the public Garmin exercise catalog and cache it locally on first use or
 when refresh is needed; it does not require Garmin authentication. The preview
