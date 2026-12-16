@@ -22,6 +22,8 @@ garmin_token.json
 *.log
 .worktrees/
 *.egg-info/
+build/
+dist/
 
 # Generated OpenSpec adapters
 .codex/
