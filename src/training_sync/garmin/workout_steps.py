@@ -291,3 +291,125 @@ def _is_repeat_group(step: Mapping[str, Any]) -> bool:
 def _is_rest_step(step: Mapping[str, Any]) -> bool:
     step_type = step.get("stepType")
     return isinstance(step_type, Mapping) and step_type.get("stepTypeKey") == "rest"
+
+
+def format_workout_summary(payload: Mapping[str, Any]) -> str:
+    """Render a compact human-readable summary from a Garmin workout DTO."""
+
+    decoded = decode_workout_steps(payload)
+    workout_name = payload.get("workoutName") or "Untitled workout"
+    workout_id = payload.get("workoutId")
+    sport_data = payload.get("sportType")
+    sport = (
+        sport_data.get("sportTypeKey")
+        if isinstance(sport_data, Mapping) and sport_data.get("sportTypeKey")
+        else "unknown"
+    )
+    id_suffix = f" (#{workout_id})" if workout_id is not None else ""
+    lines = [
+        f"{workout_name}{id_suffix} [{sport}] — {len(decoded.steps)} expanded steps"
+    ]
+    if decoded.repeat_groups:
+        groups = "; ".join(
+            f"{group.iterations}x (skipLastRestStep={str(group.skip_last_rest_step).lower()})"
+            for group in decoded.repeat_groups
+        )
+        lines.append(f"Repeat groups ({len(decoded.repeat_groups)}): {groups}")
+
+    top_steps = _top_level_steps(payload)
+    width = max(2, len(str(len(top_steps)))) if top_steps else 1
+    for index, raw_step in enumerate(top_steps, 1):
+        if _is_repeat_group(raw_step):
+            iterations = int(raw_step.get("numberOfIterations") or 0)
+            skip = str(bool(raw_step.get("skipLastRestStep"))).lower()
+            children = raw_step.get("workoutSteps") or ()
+            rendered_children = " -> ".join(
+                _format_executable_step(child) for child in children if isinstance(child, Mapping)
+            )
+            lines.append(
+                f"{index:>{width}d}. repeat x{iterations} (skipLastRestStep={skip}): {rendered_children}"
+            )
+        else:
+            lines.append(f"{index:>{width}d}. {_format_executable_step(raw_step)}")
+
+    return "\n".join(lines)
+
+
+def _format_executable_step(step: Mapping[str, Any]) -> str:
+    step_type_data = step.get("stepType")
+    step_type = (
+        step_type_data.get("stepTypeKey")
+        if isinstance(step_type_data, Mapping) and step_type_data.get("stepTypeKey")
+        else "step"
+    )
+    condition = _format_condition(step)
+    description = step.get("description")
+    desc_suffix = f" | {description}" if isinstance(description, str) and description else ""
+
+    if step_type == "rest":
+        return f"rest: {condition}{desc_suffix}"
+
+    category = step.get("category")
+    exercise = step.get("exerciseName")
+    if category and exercise:
+        identity = f"{category}/{exercise}"
+    else:
+        identity = exercise or category or ""
+
+    bracket_parts = [condition]
+    weight = step.get("weightValue")
+    if isinstance(weight, (int, float)) and not isinstance(weight, bool):
+        bracket_parts[0] = f"{bracket_parts[0]} @ {_format_number(weight)} kg"
+
+    target_text = _format_target(step)
+    if target_text:
+        bracket_parts.append(target_text)
+
+    bracket = f"[{' | '.join(bracket_parts)}]"
+    prefix = f"{step_type}: {identity} " if identity else f"{step_type}: "
+    return f"{prefix}{bracket}{desc_suffix}"
+
+
+def _format_condition(step: Mapping[str, Any]) -> str:
+    cond_data = step.get("endCondition")
+    cond_key = (
+        cond_data.get("conditionTypeKey")
+        if isinstance(cond_data, Mapping)
+        else None
+    )
+    value = step.get("endConditionValue")
+    if cond_key == "reps" and isinstance(value, (int, float)) and not isinstance(value, bool):
+        return f"{_format_number(value)} reps"
+    if cond_key == "time" and isinstance(value, (int, float)) and not isinstance(value, bool):
+        return f"{_format_number(value)} s"
+    if cond_key == "distance" and isinstance(value, (int, float)) and not isinstance(value, bool):
+        return f"{_format_number(value)} m"
+    if cond_key == "lap.button":
+        return "lap"
+    return str(cond_key or "?")
+
+
+def _format_target(step: Mapping[str, Any]) -> str | None:
+    target_data = step.get("targetType")
+    target_key = (
+        target_data.get("workoutTargetTypeKey")
+        if isinstance(target_data, Mapping)
+        else None
+    )
+    if not target_key or target_key == "no.target":
+        return None
+    label = str(target_key).split(".", 1)[0]
+    low = step.get("targetValueOne")
+    high = step.get("targetValueTwo")
+    if isinstance(low, (int, float)) and isinstance(high, (int, float)):
+        if low == high:
+            return f"{label} {_format_number(low)}"
+        return f"{label} {_format_number(low)}-{_format_number(high)}"
+    return label
+
+
+def _format_number(value: int | float) -> str:
+    numeric = float(value)
+    if numeric.is_integer():
+        return str(int(numeric))
+    return f"{numeric:g}"

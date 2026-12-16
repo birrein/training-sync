@@ -415,6 +415,7 @@ Template and occurrence management are separate:
 ```bash
 training-sync garmin workout list
 training-sync garmin workout show WORKOUT_ID
+training-sync garmin workout show WORKOUT_ID --summary
 training-sync garmin workout update WORKOUT_ID examples/planned-strength.json --yes
 training-sync garmin workout duplicate WORKOUT_ID --name "Copy" --yes
 training-sync garmin workout delete WORKOUT_ID --yes

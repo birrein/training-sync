@@ -37,6 +37,7 @@ from training_sync.garmin.native_catalog import (
 from training_sync.garmin.nutrition import log_foods, parse_food_item
 from training_sync.garmin.planned_workouts import project_planned_workout
 from training_sync.garmin.weight import print_weight_tag
+from training_sync.garmin.workout_steps import format_workout_summary
 from training_sync.intervals.client import IntervalsClient, IntervalsError
 from training_sync.use_cases.manage_planned_workouts import (
     delete_workout,
@@ -167,6 +168,11 @@ def _add_modern_subcommands(parser: argparse.ArgumentParser) -> None:
     workout_list.add_argument("--max-pages", type=int, default=10)
     workout_show = workout_subparsers.add_parser("show", help="Show one exact workout template")
     workout_show.add_argument("workout_id")
+    workout_show.add_argument(
+        "--summary",
+        action="store_true",
+        help="Print a compact human-readable summary instead of raw Garmin JSON",
+    )
     workout_update = workout_subparsers.add_parser("update", help="Update one shared workout template")
     workout_update.add_argument("workout_id")
     workout_update.add_argument("json_file")
@@ -504,7 +510,11 @@ def _planned_template_cli(args: argparse.Namespace) -> None:
         )
         return
     if command == "show":
-        _print_structured(read_workout(get_client(), args.workout_id))
+        workout = read_workout(get_client(), args.workout_id)
+        if args.summary:
+            print(format_workout_summary(workout))
+        else:
+            _print_structured(workout)
         return
     if command == "update":
         _print_planned_result(

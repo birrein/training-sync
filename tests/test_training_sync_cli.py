@@ -1194,6 +1194,118 @@ def test_planned_workout_cli_wires_crud_and_calendar_commands(monkeypatch, tmp_p
     assert capsys.readouterr().out.count('"state": "verified"') == 7
 
 
+def test_planned_workout_show_summary_renders_compact_strength_and_endurance_views(
+    monkeypatch, capsys
+):
+    strength_payload = {
+        "workoutId": 1795090441,
+        "workoutName": "Upper Body 2 - Pull",
+        "sportType": {"sportTypeKey": "strength_training"},
+        "workoutSegments": [
+            {
+                "segmentOrder": 1,
+                "workoutSteps": [
+                    {
+                        "type": "ExecutableStepDTO",
+                        "stepType": {"stepTypeKey": "warmup"},
+                        "category": "BENCH_PRESS",
+                        "exerciseName": "BARBELL_BENCH_PRESS",
+                        "endCondition": {"conditionTypeKey": "reps"},
+                        "endConditionValue": 6.0,
+                        "weightValue": 40.0,
+                        "description": "Warm-up set; 40 kg total; 6 reps",
+                    },
+                    {
+                        "type": "ExecutableStepDTO",
+                        "stepType": {"stepTypeKey": "rest"},
+                        "endCondition": {"conditionTypeKey": "time"},
+                        "endConditionValue": 90.0,
+                        "description": "Rest 90 seconds",
+                    },
+                    {
+                        "type": "RepeatGroupDTO",
+                        "numberOfIterations": 3,
+                        "skipLastRestStep": True,
+                        "workoutSteps": [
+                            {
+                                "type": "ExecutableStepDTO",
+                                "stepType": {"stepTypeKey": "interval"},
+                                "category": "TRICEPS_EXTENSION",
+                                "exerciseName": "BODY_WEIGHT_DIP",
+                                "endCondition": {"conditionTypeKey": "reps"},
+                                "endConditionValue": 11.0,
+                                "weightValue": None,
+                                "description": "Body-weight Dip; bodyweight; 11 reps",
+                            },
+                            {
+                                "type": "ExecutableStepDTO",
+                                "stepType": {"stepTypeKey": "rest"},
+                                "endCondition": {"conditionTypeKey": "time"},
+                                "endConditionValue": 180.0,
+                                "description": "Rest 180 seconds",
+                            },
+                        ],
+                    },
+                    {
+                        "type": "ExecutableStepDTO",
+                        "stepType": {"stepTypeKey": "rest"},
+                        "endCondition": {"conditionTypeKey": "time"},
+                        "endConditionValue": 60.0,
+                        "description": "Final rest",
+                    },
+                ],
+            }
+        ],
+    }
+    cycling_payload = {
+        "workoutId": 42,
+        "workoutName": "Threshold",
+        "sportType": {"sportTypeKey": "cycling"},
+        "workoutSegments": [
+            {
+                "segmentOrder": 1,
+                "workoutSteps": [
+                    {
+                        "type": "ExecutableStepDTO",
+                        "stepType": {"stepTypeKey": "interval"},
+                        "endCondition": {"conditionTypeKey": "time"},
+                        "endConditionValue": 600.0,
+                        "targetType": {"workoutTargetTypeKey": "power.zone"},
+                        "targetValueOne": 200.0,
+                        "targetValueTwo": 220.0,
+                        "description": "Steady threshold",
+                    }
+                ],
+            }
+        ],
+    }
+
+    monkeypatch.setattr(cli, "get_client", lambda: "client")
+    monkeypatch.setattr(cli, "read_workout", lambda client, wid: strength_payload)
+
+    cli.main(["garmin", "workout", "show", "1795090441", "--summary"])
+    out = capsys.readouterr().out
+    assert "Upper Body 2 - Pull (#1795090441) [strength_training] — 8 expanded steps" in out
+    assert "Repeat groups (1): 3x (skipLastRestStep=true)" in out
+    assert "warmup: BENCH_PRESS/BARBELL_BENCH_PRESS [6 reps @ 40 kg]" in out
+    assert "repeat x3 (skipLastRestStep=true): interval: TRICEPS_EXTENSION/BODY_WEIGHT_DIP [11 reps]" in out
+    assert "rest: 60 s | Final rest" in out
+    assert '"workoutSegments"' not in out
+
+    # Without --summary, raw JSON remains the default.
+    cli.main(["garmin", "workout", "show", "1795090441"])
+    raw_out = capsys.readouterr().out
+    assert json.loads(raw_out)["workoutId"] == 1795090441
+
+    # Endurance workout with power target.
+    monkeypatch.setattr(cli, "read_workout", lambda client, wid: cycling_payload)
+    cli.main(["garmin", "workout", "show", "42", "--summary"])
+    cyc_out = capsys.readouterr().out
+    assert "Threshold (#42) [cycling] — 1 expanded steps" in cyc_out
+    assert "interval: [600 s | power 200-220]" in cyc_out
+    assert "Steady threshold" in cyc_out
+
+
 def test_planned_workout_cli_reports_nonzero_failure_without_claiming_success(
     monkeypatch, tmp_path, capsys
 ):

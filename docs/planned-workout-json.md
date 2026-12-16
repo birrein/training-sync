@@ -14,7 +14,8 @@ training-sync garmin workout preview workout.json
 training-sync garmin workout create workout.json --date 2026-12-17 --yes
 
 # Read back the saved Garmin template to verify groups, loads, reps, instructions, and rests
-training-sync garmin workout show WORKOUT_ID
+# (omit --summary to inspect the raw Garmin JSON DTO)
+training-sync garmin workout show WORKOUT_ID --summary
 ```
 
 `create --yes` runs the same schema and catalog validation before uploading, so `preview` is optional technically, but recommended to verify exercise mappings and repeat-group expansion before creating a template in Garmin Connect.
