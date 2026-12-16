@@ -240,6 +240,148 @@ def test_rendered_supported_aliases_round_trip_to_canonical_preview_rows_and_ski
     assert "@ Duration: 00:30:00.0" in rendered
 
 
+def test_preview_reports_absolute_note_line_for_invalid_set_marker(tmp_path):
+    vault = tmp_path / "vault"
+    daily = vault / "daily/2026/01-January/2026-01-01-Thursday.md"
+    daily.parent.mkdir(parents=True)
+    daily.write_text(
+        """# Synthetic
+
+## 🏃 Training
+```text
+2026-01-01
+
+#Synthetic Lift
+20kg x 5 @1000 rir
+```
+""",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="note line 8"):
+        load_weightxreps_day_from_vault(vault, "2026-01-01")
+
+
+@pytest.mark.parametrize("annotation", ["@1rir", "@1 0 rir", "@1\u00a0rir"])
+def test_preview_rejects_malformed_terminal_rir_without_writing(tmp_path, annotation):
+    vault = tmp_path / "vault"
+    daily = vault / "daily/2026/01-January/2026-01-01-Thursday.md"
+    daily.parent.mkdir(parents=True)
+    daily.write_text(
+        f"""# Synthetic
+
+## 🏃 Training
+```text
+2026-01-01
+
+#Synthetic Lift
+2kg x 4 {annotation}
+```
+""",
+        encoding="utf-8",
+    )
+    original = daily.read_bytes()
+
+    with pytest.raises(ValueError) as exc:
+        load_weightxreps_day_from_vault(vault, "2026-01-01")
+
+    message = str(exc.value)
+    assert "Exercise 'Synthetic Lift'" in message
+    assert "set 1" in message
+    assert "note line 8" in message
+    assert "Expected weight x reps with @0 rir, @ 1 rir, @4+ rir, @N rpe, or @warmup" in message
+    assert daily.read_bytes() == original
+
+
+def test_preview_line_offset_uses_selected_section_when_earlier_fence_matches(tmp_path):
+    vault = tmp_path / "vault"
+    daily = vault / "daily/2026/01-January/2026-01-01-Thursday.md"
+    daily.parent.mkdir(parents=True)
+    content = """# Synthetic
+```text
+2026-01-01
+#Synthetic Lift
+20kg x 5 @1000 rir
+```
+
+## 🏃 Training
+```text
+2026-01-01
+#Synthetic Lift
+20kg x 5 @1000 rir
+```
+"""
+    daily.write_text(content, encoding="utf-8")
+    original = daily.read_bytes()
+
+    with pytest.raises(ValueError, match="note line 12"):
+        load_weightxreps_day_from_vault(vault, "2026-01-01")
+
+    assert daily.read_bytes() == original
+
+
+def test_preview_preserves_ambiguous_legacy_comment_without_writing(tmp_path):
+    vault = tmp_path / "vault"
+    daily = vault / "daily/2026/01-January/2026-01-01-Thursday.md"
+    daily.parent.mkdir(parents=True)
+    content = """# Synthetic
+
+## 🏃 Training
+```text
+2026-01-01
+
+#Synthetic Lift
+20kg x 5 ~comment~QDQgcmly @3 rir
+```
+"""
+    daily.write_text(content, encoding="utf-8")
+    original = daily.read_bytes()
+
+    loaded = load_weightxreps_day_from_vault(vault, "2026-01-01")
+
+    line = loaded.exercises[0].sets[0]
+    assert line.comment == "~comment~QDQgcmly"
+    assert line.effort.metric == "rir" and line.effort.value == 3
+    assert line.role is None
+    assert daily.read_bytes() == original
+
+
+def test_preview_keeps_grouped_legacy_rpe_row_scoped_without_writing(tmp_path):
+    vault = tmp_path / "vault"
+    daily = vault / "daily/2026/01-January/2026-01-01-Thursday.md"
+    daily.parent.mkdir(parents=True)
+    content = """# Synthetic
+
+## 🏃 Training
+```text
+2026-01-01
+
+#Synthetic Lift
+20kg x 5, 5 @8.5 rpe
+```
+"""
+    daily.write_text(content, encoding="utf-8")
+    original = daily.read_bytes()
+
+    loaded = load_weightxreps_day_from_vault(vault, "2026-01-01")
+    line = loaded.exercises[0].sets[0]
+    assert line.reps == (5, 5)
+    assert line.effort is None and line.row_effort.value == 8.5
+    diagnostics = []
+    rows = preview_weightxreps_day_from_vault(
+        vault, "2026-01-01", exercise_ids={"Synthetic Lift": 10}, diagnostics=diagnostics
+    )
+    assert rows[-1]["erows"] == [
+        {"w": {"v": 20.0, "lb": 0}, "r": 5, "s": 1, "type": 0},
+        {"w": {"v": 20.0, "lb": 0}, "r": 5, "s": 1, "type": 0},
+    ]
+    assert diagnostics == [
+        "Synthetic Lift set 1: omitted (historical RPE is row-scoped, not attributable to a physical set)",
+        "Synthetic Lift set 2: omitted (historical RPE is row-scoped, not attributable to a physical set)",
+    ]
+    assert daily.read_bytes() == original
+
+
 def test_preview_weightxreps_day_requires_exercise_resolution_before_new_exercise(tmp_path):
     vault = tmp_path / "vault"
     daily = vault / "daily/2026/06-June/2026-06-19-Friday.md"

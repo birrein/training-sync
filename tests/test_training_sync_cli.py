@@ -9,6 +9,7 @@ from queue import Queue
 import pytest
 
 from training_sync import cli
+from training_sync.use_cases.sync_day import PartialSyncFailure, SyncResult
 from training_sync.weightxreps.auth import TokenSet
 from training_sync.weightxreps.exercise_resolution import (
     ExerciseResolutionRequired,
@@ -204,6 +205,78 @@ def test_sync_day_cli_prints_structured_exercise_resolution_error(monkeypatch, t
 
     assert exc.value.code == 2
     assert '"status": "exercise_resolution_required"' in capsys.readouterr().out
+
+
+def test_sync_day_cli_reports_projection_diagnostics_and_full_noop(monkeypatch, tmp_path, capsys):
+    tokens = TokenSet(
+        access_token="token",
+        refresh_token="refresh",
+        expires_in=3600,
+        token_type="Bearer",
+    )
+    monkeypatch.setattr(cli, "load_tokens", lambda path: tokens)
+    monkeypatch.setattr(cli, "weightxreps_token_path", lambda: tmp_path / "token.json")
+    monkeypatch.setattr(cli, "vault_root", lambda: tmp_path / "vault")
+    monkeypatch.setattr(cli, "weightxreps_exercise_mapping_path", lambda: tmp_path / "mappings.json")
+    monkeypatch.setattr(cli, "build_weightxreps_client", lambda *args: object())
+    monkeypatch.setattr(cli, "get_client", lambda: object())
+    monkeypatch.setattr(cli, "load_weightxreps_user_id", lambda: None)
+    monkeypatch.setattr(cli, "load_exercise_mappings", lambda path: [])
+    monkeypatch.setattr(
+        cli,
+        "sync_day",
+        lambda *args, **kwargs: SyncResult(
+            date="2026-07-03",
+            daily_path=tmp_path / "daily.md",
+            activity_count=2,
+            weightxreps_verified=True,
+            projection_diagnostics=("Synthetic One set 1: omitted (warm-up role)",),
+            daily_noop=True,
+            remote_noop=True,
+        ),
+    )
+
+    cli.sync_day_cli("2026-07-03", yes=True)
+
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["remote_noop"] is True
+    assert captured.err == (
+        "Weight x Reps projection: Synthetic One set 1: omitted (warm-up role)\n"
+        "Sync no-op: daily note and Weight x Reps already match; no writes were needed.\n"
+    )
+
+
+def test_sync_day_cli_reports_actionable_partial_failure(monkeypatch, tmp_path, capsys):
+    tokens = TokenSet(
+        access_token="token",
+        refresh_token="refresh",
+        expires_in=3600,
+        token_type="Bearer",
+    )
+    monkeypatch.setattr(cli, "load_tokens", lambda path: tokens)
+    monkeypatch.setattr(cli, "weightxreps_token_path", lambda: tmp_path / "token.json")
+    monkeypatch.setattr(cli, "vault_root", lambda: tmp_path / "vault")
+    monkeypatch.setattr(cli, "weightxreps_exercise_mapping_path", lambda: tmp_path / "mappings.json")
+    monkeypatch.setattr(cli, "build_weightxreps_client", lambda *args: object())
+    monkeypatch.setattr(cli, "get_client", lambda: object())
+    monkeypatch.setattr(cli, "load_weightxreps_user_id", lambda: None)
+    monkeypatch.setattr(cli, "load_exercise_mappings", lambda path: [])
+    monkeypatch.setattr(
+        cli,
+        "sync_day",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            PartialSyncFailure("2026-07-03", tmp_path / "daily.md", RuntimeError("save failed"))
+        ),
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.sync_day_cli("2026-07-03", yes=True)
+
+    assert exc.value.code == 2
+    assert capsys.readouterr().err == (
+        f"Partial sync failure for 2026-07-03: daily written to {tmp_path / 'daily.md'}; "
+        "Weight x Reps failed: save failed. Inspect the remote day before retrying.\n"
+    )
 
 
 def _catalog_fixture():
@@ -528,9 +601,10 @@ def test_preview_weightxreps_day_uses_remote_exercise_ids(monkeypatch, tmp_path,
     monkeypatch.setattr(
         cli,
         "preview_weightxreps_day_from_vault",
-        lambda vault_root, date, exercise_ids, exercise_mappings: calls.append(
-            ("preview", vault_root, date, exercise_ids, exercise_mappings)
-        )
+        lambda vault_root, date, exercise_ids, exercise_mappings, diagnostics=None: (
+            diagnostics.append("Chin Up set 1: converted exact RIR 2 to RPE 8")
+            if diagnostics is not None else None
+        ) or calls.append(("preview", vault_root, date, exercise_ids, exercise_mappings))
         or [{"eid": 10}],
     )
 
@@ -541,7 +615,9 @@ def test_preview_weightxreps_day_uses_remote_exercise_ids(monkeypatch, tmp_path,
         ("exercise_ids", "2026-06-19"),
         ("preview", tmp_path / "vault", "2026-06-19", {"Chin Up": 10}, ["mapping"]),
     ]
-    assert capsys.readouterr().out == '[\n  {\n    "eid": 10\n  }\n]\n'
+    captured = capsys.readouterr()
+    assert captured.out == '[\n  {\n    "eid": 10\n  }\n]\n'
+    assert captured.err == "Chin Up set 1: converted exact RIR 2 to RPE 8\n"
 
 
 def test_preview_weightxreps_day_requires_auth_tokens(monkeypatch, tmp_path):
@@ -827,6 +903,7 @@ def test_push_weightxreps_day_cli_passes_explicit_user_id(monkeypatch, tmp_path)
                 "yes": True,
                 "exercise_mappings": ["mapping"],
                 "user_id": 12345,
+                "diagnostics": [],
             },
         )
     ]

@@ -103,16 +103,146 @@ class StrengthWorkoutImport:
 # These retain the existing Weight x Reps grammar shape while their ownership
 # moves out of the renderer.  The renderer re-exports them for compatibility.
 @dataclass(frozen=True)
+class SetEffort:
+    """One typed, set-attached effort observation."""
+
+    metric: str
+    kind: str
+    value: float
+
+    def __post_init__(self) -> None:
+        if self.metric not in {"rir", "rpe"}:
+            raise ValueError("Set effort metric must be rir or rpe")
+        if self.kind not in {"exact", "lower_bound"}:
+            raise ValueError("Set effort kind must be exact or lower_bound")
+        if self.metric == "rpe" and self.kind != "exact":
+            raise ValueError("Historical RPE must be an exact value")
+        if self.metric == "rir" and (
+            not float(self.value).is_integer() or not 0 <= self.value <= 999
+        ):
+            raise ValueError("RIR must be a whole number between 0 and 999")
+
+
+_RPE_UNSET = object()
+_EFFORT_UNSET = object()
+
+
+@dataclass(frozen=True, init=False)
 class ParsedSetLine:
-    weight_kg: float = 0.0
-    reps: tuple[int, ...] = ()
-    uses_bodyweight: bool = False
-    set_type: int = 0
-    duration_ms: int | None = None
-    distance: float | None = None
-    distance_unit: str | None = None
-    comment: str | None = None
-    rpe: float | None = None
+    weight_kg: float
+    reps: tuple[int, ...]
+    uses_bodyweight: bool
+    set_type: int
+    duration_ms: int | None
+    distance: float | None
+    distance_unit: str | None
+    comment: str | None
+    _effort_state: tuple[str, SetEffort] | None
+    role: str | None
+
+    def __init__(
+        self,
+        weight_kg: float = 0.0,
+        reps: tuple[int, ...] = (),
+        uses_bodyweight: bool = False,
+        set_type: int = 0,
+        duration_ms: int | None = None,
+        distance: float | None = None,
+        distance_unit: str | None = None,
+        comment: str | None = None,
+        rpe: float | None | object = _RPE_UNSET,
+        *,
+        effort: SetEffort | None | object = _EFFORT_UNSET,
+        row_effort: SetEffort | None | object = _EFFORT_UNSET,
+        role: str | None = None,
+        _effort_state: tuple[str, SetEffort] | None | object = _EFFORT_UNSET,
+    ) -> None:
+        state = None if _effort_state is _EFFORT_UNSET else _effort_state
+        set_effort = state[1] if state is not None and state[0] == "set" else None
+        row_effort_value = state[1] if state is not None and state[0] == "row" else None
+        explicit_effort = effort is not _EFFORT_UNSET
+        explicit_row_effort = row_effort is not _EFFORT_UNSET
+
+        if rpe is not _RPE_UNSET and (explicit_effort or explicit_row_effort):
+            raise ValueError("Specify either legacy rpe or canonical effort, not both")
+        if explicit_effort:
+            if effort is not None and explicit_row_effort and row_effort is not None:
+                raise ValueError("RPE must have only one canonical storage scope")
+            set_effort = effort
+            if effort is not None:
+                row_effort_value = None
+        if explicit_row_effort:
+            row_effort_value = row_effort
+            if row_effort is not None:
+                set_effort = None
+
+        if rpe is not _RPE_UNSET:
+            current = set_effort or row_effort_value
+            if rpe is None:
+                if current is not None and current.metric == "rpe":
+                    set_effort = None
+                    row_effort_value = None
+            elif current is not None:
+                if current.metric != "rpe":
+                    raise ValueError("Specify either legacy rpe or canonical effort, not both")
+                replacement = SetEffort(metric="rpe", kind="exact", value=float(rpe))
+                if row_effort_value is not None:
+                    row_effort_value = replacement
+                else:
+                    set_effort = replacement
+            elif _effort_state is not _EFFORT_UNSET and state is not None:
+                raise ValueError("Specify either legacy rpe or canonical effort, not both")
+            elif len(reps) > 1:
+                row_effort_value = SetEffort(metric="rpe", kind="exact", value=float(rpe))
+            else:
+                set_effort = SetEffort(metric="rpe", kind="exact", value=float(rpe))
+
+        if set_effort is not None and row_effort_value is not None:
+            raise ValueError("RPE must have only one canonical storage scope")
+        if row_effort_value is not None and (
+            row_effort_value.metric != "rpe" or len(reps) <= 1
+        ):
+            raise ValueError("Historical row-scoped RPE cannot be narrowed to a physical set")
+        if role not in {None, "warmup"}:
+            raise ValueError("Completed set role must be warmup or unknown")
+        if role == "warmup" and (set_effort is not None or row_effort_value is not None):
+            raise ValueError("Warm-up sets cannot carry effort")
+
+        canonical_state = (
+            ("row", row_effort_value)
+            if row_effort_value is not None
+            else ("set", set_effort)
+            if set_effort is not None
+            else None
+        )
+        object.__setattr__(self, "weight_kg", weight_kg)
+        object.__setattr__(self, "reps", reps)
+        object.__setattr__(self, "uses_bodyweight", uses_bodyweight)
+        object.__setattr__(self, "set_type", set_type)
+        object.__setattr__(self, "duration_ms", duration_ms)
+        object.__setattr__(self, "distance", distance)
+        object.__setattr__(self, "distance_unit", distance_unit)
+        object.__setattr__(self, "comment", comment)
+        object.__setattr__(self, "_effort_state", canonical_state)
+        object.__setattr__(self, "role", role)
+
+    @property
+    def effort(self) -> SetEffort | None:
+        return self._effort_state[1] if self._effort_state and self._effort_state[0] == "set" else None
+
+    @property
+    def row_effort(self) -> SetEffort | None:
+        return self._effort_state[1] if self._effort_state and self._effort_state[0] == "row" else None
+
+    @property
+    def set_effort(self) -> SetEffort | None:
+        return self.effort
+
+    @property
+    def rpe(self) -> float | None:
+        """Compatibility view for set RPE or historical consolidated-row RPE."""
+        value = self.effort or self.row_effort
+        return value.value if value and value.metric == "rpe" else None
 
 
 @dataclass(frozen=True)

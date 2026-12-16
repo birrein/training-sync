@@ -46,16 +46,18 @@ for each kind of information:
 4. Garmin Connect is canonical for completed activities and objective execution:
    local activity date, activity type, duration, cycling metrics, and corrected
    strength exercises, sets, repetitions, and weights.
-5. Recent `daily` notes are canonical for reported sensations, pain, context,
-   exercise-level RIR when preserved there, global session RPE, Feel, and
-   next-day recovery.
-6. Weight x Reps is the structured strength reference for set-level history and
-   RPE. Use it to compare comparable exposures or resolve missing structured
-   detail. Zwift is supporting evidence when it contains useful cycling detail
-   that Garmin lacks.
-7. Fitbod's "Rate Your Last Set" can supply the user's recorded final-set RIR
-   when the daily or structured history is missing it. Read it from the
-   completed workout for the matching date, not from a planned workout.
+5. Recent `daily` notes are canonical for user-reported per-set RIR, reported
+   sensations, pain, context, global session RPE, Feel, and next-day recovery.
+   The user reports RIR in the daily strength block and assigns it to the known
+   effective set; Garmin set import and planning-table ingestion are not
+   implemented.
+6. Weight x Reps is a structured reference for objective strength rows and
+   historical set RPE. Use it to compare comparable exposures or resolve
+   missing structured detail, while preserving more precise local daily RIR.
+   Zwift is supporting evidence when it contains useful cycling detail that
+   Garmin lacks.
+7. Fitbod is not a current subjective RIR source. Legacy Fitbod/import
+   compatibility does not authorize using it to fill missing current RIR.
 
 When sources disagree:
 - prefer an explicit current user correction;
@@ -151,16 +153,12 @@ requires it.
    - 14 detailed days for recent sequencing and recovery,
    - 42 summarized days for baseline and weekly trend,
    - three comparable exposures for exercise- or stimulus-specific progression.
-4. Before proposing a strength routine or weekly strength plan, resolve
-   missing RIR from the most recent completed strength sessions relevant to
-   the plan, including sessions that inform recovery or overlapping volume.
-   Check the daily, Weight x Reps and available Fitbod records. If relevant
-   final-set RIR is still missing, ask the user for it by session and exercise
-   before presenting the affected prescription, and wait for their reply.
-   Continue gathering history and calculating volume while waiting. If the
-   user cannot provide it or explicitly asks to proceed without it, use the
-   verified execution and recovery evidence and state the gap. Missing RIR
-   in older comparison rows alone does not require a question.
+4. For progression-sensitive advice, inspect recorded RIR in the daily and
+   structured history. If relevant recent RIR is absent, do not substitute a
+   planned value, Fitbod value, or inferred effort. Ask the user only when that
+   missing value is necessary to answer the request; otherwise use verified
+   execution and recovery evidence and state the gap. Missing RIR in older
+   comparison rows alone does not require a question.
 5. For every exercise-specific prescription, pass the progression gate below.
 6. Use Garmin for completed objective load, then cross it with relevant `daily`
    context and Weight x Reps strength effort data.
@@ -248,10 +246,14 @@ targets for completed performance or invent missing loads, repetitions or RIR.
 Identify the source of execution and effort data, and keep warm-up/approach
 sets separate from working sets in the comparison.
 
-An RIR reported once per exercise applies to its final series only unless the
-user explicitly gives per-series values. Do not copy it to earlier series or
-infer their effort. Distinguish technical or pain-limited stopping from
-muscular failure when the user describes it.
+An RIR reported once per exercise applies to its final effective series only
+unless the user explicitly gives per-series values. Do not copy it to earlier
+series or infer their effort. `@0 rir` is distinct from omission; `@4+ rir` is
+a lower bound, not an exact value. Explicit `@warmup` sets are excluded from
+working progression; unknown roles remain unknown. A unilateral effective
+series includes both sides once. Do not infer objective load or session RPE,
+Feel, or recovery from set RIR. Distinguish technical or pain-limited stopping
+from muscular failure when the user describes it.
 
 ### Present a routine that can be published accurately
 
@@ -266,6 +268,11 @@ muscular failure when the user describes it.
   transition replaces the last repeated rest; the two rests are not additive.
 - Keep approach sets distinct from working sets and label their role explicitly.
   They are preparation, not completed progression evidence or extra working sets.
+  For completed history, exclude only explicitly marked `@warmup`; never infer
+  a role from load or planned prescription. Analyze RIR as set-level effort:
+  preserve exact values and lower bounds as such, inspect distribution and
+  comparable-set differences, and do not use it to invent load or session-level
+  feelings. Do not propagate an unknown value.
 - The user decides when to incorporate approach sets. Do not add them
   automatically to proposed or published routines. When explicitly requested,
   provide them separately and pass exercise-specific approaches to

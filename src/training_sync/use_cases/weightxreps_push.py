@@ -16,6 +16,7 @@ def push_weightxreps_day(
     yes: bool,
     exercise_mappings: list[ExerciseMapping] | None = None,
     user_id: int | None = None,
+    diagnostics: list[str] | None = None,
 ) -> str:
     catalog_source = "explicit" if exercise_ids else "unknown"
     if not exercise_ids and user_id is not None:
@@ -31,6 +32,7 @@ def push_weightxreps_day(
         exercise_ids,
         exercise_mappings=exercise_mappings,
         catalog_source=catalog_source,
+        diagnostics=diagnostics,
     )
     exists = client.day_has_content(date)
     if exists and not yes:

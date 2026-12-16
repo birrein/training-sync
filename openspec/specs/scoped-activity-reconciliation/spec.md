@@ -102,9 +102,24 @@ The system SHALL report each selected target as `verified`, `failed`, or `not_at
 - **WHEN** the vault and Weight x Reps verify successfully but Intervals.icu fails
 - **THEN** the successful writes remain, Intervals.icu is reported failed, later unattempted targets are identified, and the command returns a non-success partial result
 
+### Requirement: Preserve safely representable remote activities during daily sync
+The existing vault-and-Weight x Reps sync SHALL retain remote-only cardio/activity rows whose exercise identity and objective payload can be represented and verified. Unsupported or ambiguous remote activity semantics MUST fail preflight before either destination is written.
+
+#### Scenario: Remote-only activity is representable
+- **WHEN** the remote day contains an extra cardio activity not among the current Garmin activities and its ordered fields can round-trip
+- **THEN** the planned full-day payload retains it and verifies the actual ordered provider state
+
+#### Scenario: Remote-only activity cannot be matched safely
+- **WHEN** a remote activity has unsupported grouping or mixed semantics that cannot be preserved without guessing
+- **THEN** preflight fails with a concrete reason and performs no destination write
+
 ### Requirement: Retry reconciliation idempotently
 The system SHALL rebuild a plan from current canonical and remote state so a retry can skip already verified targets and operate only on remaining drift.
 
 #### Scenario: Partial result is retried
 - **WHEN** a prior run verified Weight x Reps and failed Intervals.icu
 - **THEN** the new plan treats matching Weight x Reps state as a no-op and proposes only the still-required Intervals.icu operation
+
+#### Scenario: Daily sync is repeated with identical physical provider state
+- **WHEN** the daily bytes and ordered expanded Weight x Reps payload equal their fresh snapshots
+- **THEN** the sync skips both writes and performs no redundant post-save verification

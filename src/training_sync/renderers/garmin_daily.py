@@ -14,6 +14,16 @@ def _duration_text(duration_ms: int) -> str:
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}.{tenths}"
 
 
+def activity_daily_objective(activity: GarminActivity) -> tuple[str | None, str]:
+    """Return the exact distance and duration strings emitted in the daily note."""
+    distance = (
+        f"{activity.distance_m / 1000:.2f}km"
+        if activity.distance_m is not None
+        else None
+    )
+    return distance, _duration_text(activity.duration_ms)
+
+
 def _pace_text(duration_ms: int, distance_m: float) -> str:
     total_tenths = round(duration_ms * 10 / distance_m)
     minutes, remainder = divmod(total_tenths, 600)
@@ -37,10 +47,10 @@ def _render_activity(date: str, activity: GarminActivity) -> str:
         "",
         f"#{_activity_tag(activity.type_key)}",
     ]
-    if activity.distance_m is not None:
-        distance_km = activity.distance_m / 1000
-        lines.append(f"{distance_km:.2f}km")
-    lines.append(f"@ Duration: {_duration_text(activity.duration_ms)}")
+    distance, duration = activity_daily_objective(activity)
+    if distance is not None:
+        lines.append(distance)
+    lines.append(f"@ Duration: {duration}")
 
     if (
         classify_activity_type(activity.type_key).weightxreps_name == "Running"

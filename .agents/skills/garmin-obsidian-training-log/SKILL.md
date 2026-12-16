@@ -9,7 +9,7 @@ description: Register completed Garmin activities in Obsidian and Weight x Reps,
 
 This skill standardizes personal training logging across Garmin Connect, the Obsidian vault, and Weight x Reps.
 
-Garmin Connect is the source of truth for completed activity data. Fitbod can supply strength exercise details for import and the user's recorded RIR for a completed workout, including one already recorded in Garmin.
+Garmin Connect is the objective source of truth for completed activity data. The user supplies subjective strength RIR, which is recorded in the Obsidian daily strength block against the known effective set. Garmin completed-set import, planning-table ingestion, and speculative planned-to-executed pairing are not implemented. The Fitbod strength import remains a legacy-compatible workflow only; do not treat Fitbod as the current RIR source.
 
 Use this skill only for this personal flow. It assumes Garmin Connect, the local `training-sync` CLI, Chrome, and the Obsidian vault are available in the same local environment.
 
@@ -20,7 +20,7 @@ Use this skill only for this personal flow. It assumes Garmin Connect, the local
 
 - Inputs:
   - Garmin Connect activity already recorded, optional target date or activity type.
-  - For strength workouts: Fitbod screenshots or exercise details, including recorded RIR when available; optional target date and intended workout title.
+  - For strength workouts: verified Garmin objective execution plus the user's reported set-level RIR for manual assignment in the daily block; optional target date and intended workout title. Legacy Fitbod import inputs are supported only when explicitly requested.
 - Garmin mode: script-first.
   For Fitbod strength imports, prefer the `training-sync` CLI resolved from `PATH` over direct Chrome editing. Use Chrome for visual inspection, login recovery, or fallback when the CLI cannot resolve the activity or exercise mapping.
 - Daily note format:
@@ -48,9 +48,9 @@ Use this skill only for this personal flow. It assumes Garmin Connect, the local
 1. Resolve the task type.
    Identify whether the user wants:
    - a Garmin activity logged to Obsidian,
-   - a Fitbod strength workout imported into Garmin and then logged,
+   - a legacy Fitbod strength import into Garmin followed by logging,
    - or both.
-   In either completed-workout case, include Weight x Reps synchronization by default unless the user explicitly limits destinations.
+   In either completed-workout case, include Weight x Reps synchronization by default unless the user explicitly limits destinations. For RIR, ask for or use the user's explicit report and enter it in the daily strength block; never claim Garmin set import or infer a plan-to-execution match.
 
 2. Resolve the target date.
    If the user gave a date, use it. Otherwise use the current local date unless the screenshots, Garmin activity, or conversation clearly indicate another date.
@@ -96,7 +96,7 @@ Use this skill only for this personal flow. It assumes Garmin Connect, the local
    - average cadence,
    - route or location if useful.
 
-   When the user asks to consult Fitbod for a completed strength workout or its RIR, open the matching workout and inspect the detail of **each completed exercise**. The workout summary may show sets without effort: in each exercise, find `Rate Your Last Set` / `How many more reps could you do?`, scrolling if needed, and record the selected value as that exercise's last-set RIR. Treat `4+` as a lower bound, not an exact RIR of 4. Do not report RIR as unavailable based on the summary alone; identify any exercise whose detail or selection could not be read. Never infer an unselected value. Preserve the RIR in the daily note and, when an exact RIR is available, use its equivalent RPE (`10 − RIR`) on only the last physical set in Weight x Reps. Do not convert `4+` to an exact RPE.
+   For completed strength activity, obtain the user's reported RIR and record it on the effective physical set in the daily block. When a dedicated session note for the target date exists in the vault (`300 Resources/YYYY-MM-DD - <Session>.md`) with a user-filled `## Registro de RIR` table and observations, read those explicitly reported values and reconcile them by exercise and set order against the verified Garmin objective execution. Do not derive RIR from Garmin summaries, screenshots, a plan, or an unselected Fitbod value. An exercise-level report with no set specified applies only to the final effective series. `4+` is a lower bound, not exact RIR 4. The current supported workflow does not automatically ingest completed Garmin sets or planning tables. Preserve legacy Fitbod import compatibility only when explicitly requested and keep imported objective sets subject to Garmin read-back.
 
 5. For Fitbod strength imports, update Garmin first.
    Extract the workout from the screenshots.
@@ -172,7 +172,7 @@ Use this skill only for this personal flow. It assumes Garmin Connect, the local
    - a fenced `text` block with the exact normalized content.
 
 8. Save and verify Weight x Reps (required by default).
-   Use the verified completed record and reported RIR/RPE, excluding any remaining planned workout blocks. Read the existing remote day before replacement and preserve other completed activities and strength entries for that date; do not overwrite unrelated entries with a single-workout payload. For body weight (`@ bw`), Garmin Connect (`training-sync garmin weight YYYY-MM-DD`) is always authoritative and must overwrite any stale or pre-existing body weight in Weight x Reps or the daily note.
+   Use verified Garmin objective execution and the user's explicitly reported effort recorded in the daily block; exclude remaining planned workout blocks. Read the existing remote day before replacement and preserve other completed activities and strength entries for that date; do not overwrite unrelated entries with a single-workout payload. For body weight (`@ bw`), Garmin Connect (`training-sync garmin weight YYYY-MM-DD`) is always authoritative and must overwrite any stale or pre-existing body weight in Weight x Reps or the daily note.
 
    For a reconciled strength day, run:
 
@@ -181,16 +181,16 @@ Use this skill only for this personal flow. It assumes Garmin Connect, the local
    training-sync weightxreps push YYYY-MM-DD --yes
    ```
 
-   Inspect the preview before executing the push: exercise order, physical set count, loads, repetitions, bodyweight, and RPE only on each exercise's final physical set. For endurance or mixed days, use the CLI's full-day reconciliation workflow (`training-sync sync YYYY-MM-DD --yes`) after checking that it preserves the day's other activities and subjective notes; a strength-only preview does not prove cardio was included.
+   Inspect the preview before executing the push: exercise order, physical set count, loads, repetitions, bodyweight, and the projected RPE on each specifically annotated physical set. For endurance or mixed days, use the CLI's full-day reconciliation workflow (`training-sync sync YYYY-MM-DD --yes`) after checking that it preserves the day's other activities and subjective notes; a strength-only preview does not prove cardio was included.
 
    Read the saved remote day back and compare those same fields, plus cardio duration/distance when applicable. The CLI's checked read-back may satisfy this requirement; a save receipt or preview alone cannot. Confirm there are no `Unconsolidated reps` comments and resolve the authenticated journal URL.
 
    If authentication, mapping, conflicting remote data, or verification blocks synchronization, preserve verified Garmin/vault work, report the specific blocker and partial completion, and request only the missing information needed to continue. Do not silently omit Weight x Reps or claim the full flow is complete.
 
-9. Update dedicated progression trackers in the vault (when applicable).
-   Whenever a logged strength workout includes exercises tracked in dedicated progression notes, update the corresponding tracker table in the same synchronization turn using the verified Garmin sets, canonical Garmin body weight, and reported final-set RIR:
-   - **Pull-up / Lat Pulldown:** Append or update the session row in [/Users/birrein/Library/CloudStorage/GoogleDrive-birrein@gmail.com/Mi unidad/Obsidian/brn-vault/300 Resources/Progresión de dominadas y jalón al pecho.md](/Users/birrein/Library/CloudStorage/GoogleDrive-birrein@gmail.com/Mi%20unidad/Obsidian/brn-vault/300%20Resources/Progresi%C3%B3n%20de%20dominadas%20y%20jal%C3%B3n%20al%20pecho.md) (daily link, Garmin body weight, pull-up reps and final RIR, lat pulldown load/reps per set, final RIR, and next adjustment per the tracker's rule).
-   - **Bilbo Bench Press (when an active Bilbo cycle set is performed):** Update [/Users/birrein/Library/CloudStorage/GoogleDrive-birrein@gmail.com/Mi unidad/Obsidian/brn-vault/300 Resources/Método Bilbo - Press banca.md](/Users/birrein/Library/CloudStorage/GoogleDrive-birrein@gmail.com/Mi%20unidad/Obsidian/brn-vault/300%20Resources/M%C3%A9todo%20Bilbo%20-%20Press%20banca.md).
+9. Update the weekly planning note and dedicated progression trackers in the vault (when applicable).
+   - **Weekly planning note:** When an active weekly planning note exists for the target date's week (`300 Resources/YYYY-MM-DD Planificación entrenamiento.md`), update it in the same synchronization turn with the completed status, actual Garmin duration, Garmin and Weight x Reps links, concise execution/observations summary, and updated muscle-group balance when tracked.
+   - **Dedicated progression trackers:** Whenever a logged strength workout includes exercises tracked in dedicated progression notes, update the corresponding tracker table in the same synchronization turn using the verified Garmin sets, canonical Garmin body weight, and reported final-set RIR:
+     - **Bilbo Bench Press (when an active Bilbo cycle set is performed):** Update [/Users/birrein/Library/CloudStorage/GoogleDrive-birrein@gmail.com/Mi unidad/Obsidian/brn-vault/300 Resources/Método Bilbo - Press banca.md](/Users/birrein/Library/CloudStorage/GoogleDrive-birrein@gmail.com/Mi%20unidad/Obsidian/brn-vault/300%20Resources/M%C3%A9todo%20Bilbo%20-%20Press%20banca.md).
 
 10. Return the final block and provider links.
    The final user-facing block should be the same block inserted into the daily note, or derived from the same normalized structure if the daily note uses surrounding prose.
@@ -224,7 +224,7 @@ Use this skill only for this personal flow. It assumes Garmin Connect, the local
 
 ## Strength Import Rules
 
-- Use Fitbod exercise details as an input for strength imports and for recorded subjective RIR; retain Garmin as the source for completed activity metrics and recorded sets.
+- Fitbod exercise details remain supported only as a legacy strength-import input when explicitly requested; do not use Fitbod as a current subjective RIR source. Garmin remains authoritative for completed activity metrics and recorded sets.
 - Use the `training-sync` command resolved from `PATH` as the primary write tool for Garmin strength imports. Do not assume an absolute checkout or installation path. Direct browser editing is fallback, not the default.
 - Run `training-sync garmin fetch YYYY-MM-DD` before pushing to ensure there is a clear strength activity for the target date.
 - Use `training-sync garmin weight YYYY-MM-DD` instead of ad hoc Python when only the nearest Garmin weigh-in/body-weight tag is needed.
@@ -255,12 +255,13 @@ Use this skill only for this personal flow. It assumes Garmin Connect, the local
 - When any exercise line uses `BW`, include a bodyweight tag near the top of the block, for example `@ 71.4 bw`.
 - Source bodyweight from Garmin Connect (`training-sync garmin weight YYYY-MM-DD`): exact workout date first, otherwise the closest available weigh-in. Garmin bodyweight is canonical and must replace any stale or pre-existing bodyweight already stored in Weight x Reps for that date; never preserve an older Weight x Reps bodyweight over Garmin's weigh-in.
 - Use one heading per exercise with `#Exercise Name`.
-- Preserve physical set semantics. Put each physical set on its own line when reps differ or when RPE/RIR must identify the final set.
+- Preserve physical set semantics. Put each physical set with an RPE/RIR annotation on its own line; also separate lines when repetitions differ.
 - Never encode different reps in one line such as `12, 13`; this creates an `Unconsolidated reps` comment and loses the exact set representation in Weight x Reps.
-- By default, associate RPE/RIR only with the final physical set of each exercise. If an exercise has an RPE/RIR suffix, earlier sets must not carry one.
-- Consolidate same-weight, same-rep sets only when no per-set RPE/RIR is needed; never attach an effort tag to a consolidated multi-set line.
+- Attach RPE/RIR only to the known set described. An exercise-level report without a set ordinal applies only to its final effective series; never copy it to earlier sets. Multiple explicitly reported set values are supported on separate physical lines.
+- `@N rir` is an exact ASCII integer 0–999; `@4+ rir` is a lower bound, and omission differs from `@0 rir`. Decimal RIR is invalid; historical fractional `@N rpe` remains supported. `@warmup` is explicit, effort-free, and never inferred from a lighter load. See [references/weightxreps-format.md](references/weightxreps-format.md) for complete syntax, projection and compatibility rules.
+- Consolidate same-weight, same-rep sets only when no per-set effort or warm-up role is needed. Never attach effort to a consolidated multi-set line. Count one unilateral series once after both sides; bodyweight does not alter this rule.
 - Keep units compact, for example `59kg x 10, 10, 10`.
-- Before pushing, preview the parsed rows and verify exercise order, physical set count, weight, reps, and final-set RPE placement. After pushing, read the day back and verify the same fields, with no `Unconsolidated reps` comments.
+- Before pushing, preview the parsed rows and verify exercise order, physical set count, weight, reps, and RPE on each explicitly annotated physical set. After pushing, read the day back and verify the same fields, with no `Unconsolidated reps` comments.
 
 ## Garmin Mapping Rules
 
@@ -273,7 +274,7 @@ Use this skill only for this personal flow. It assumes Garmin Connect, the local
 
 ## References
 
-- Weight x Reps quick rules: [references/weightxreps-format.md](references/weightxreps-format.md)
+- Canonical Weight x Reps grammar, manual RIR capture, provider projection, legacy compatibility and reconciliation: [references/weightxreps-format.md](references/weightxreps-format.md)
 - Garmin exercise equivalences: [references/garmin-exercise-mapping.md](references/garmin-exercise-mapping.md)
 - Workspace-specific source note:
   [/Users/birrein/Library/CloudStorage/GoogleDrive-birrein@gmail.com/Mi unidad/Obsidian/brn-vault/300 Resources/Formato registro entrenamientos weightxreps.net.md](/Users/birrein/Library/CloudStorage/GoogleDrive-birrein@gmail.com/Mi%20unidad/Obsidian/brn-vault/300%20Resources/Formato%20registro%20entrenamientos%20weightxreps.net.md)

@@ -34,6 +34,9 @@ Graphify is disabled in this workspace. Do not run its CLI, query or update its 
 
 ## Garmin strength workout prescriptions
 
+- Before authoring or publishing planned workout JSON, consult
+  [the Planned Workout JSON Contract](docs/planned-workout-json.md) for exact
+  `schema_version: 1` fields, rest/warmup structure, and CLI commands.
 - Incorporate approach/warm-up sets only when the user explicitly requests them;
   do not add them automatically while planning or publishing a routine. For
   requested exercise-specific approaches, use set `role: "warmup"` so Garmin
@@ -58,6 +61,37 @@ Graphify is disabled in this workspace. Do not run its CLI, query or update its 
 - After publishing, read back and verify group counts, repetitions, load,
   combined-side instructions, skip-last-rest flags and the full expanded
   exercise/rest sequence before claiming success.
+- Garmin is the objective source for completed strength execution; its activity
+  summaries are not an automated set-import contract. Record user-reported
+  per-set RIR in the Obsidian daily strength block and assign it only to the
+  known effective set. Planning tables are not ingested automatically; never
+  infer planned-to-executed pairing or use Fitbod as the current subjective
+  source. Fitbod/import compatibility is legacy only and must be described as
+  such.
+- Completed-set annotations are explicit: `@N rir` accepts ASCII integers
+  0–999, `@N+ rir` means a lower bound, and omission differs from `@0 rir`.
+  Decimal RIR and values above 999 are invalid; historical decimal RPE remains
+  valid under the existing grammar. Use `@warmup` only when explicitly known;
+  never infer role from load or prose. It denotes an actual marked warm-up, not
+  merely a planned approach. Unmarked historical sets remain role-unknown.
+- Keep each effective physical series distinct when recording effort. An
+  equivalent unilateral series includes both sides once; do not double series
+  or reps. Bodyweight is still an objective load form. A consolidated legacy
+  RPE remains scoped to that row and must not be copied to its physical sets.
+  Historical comments/text remain literal unless the caller explicitly opts
+  into legacy comment decoding with known provenance; there is no standard CLI
+  flag for that read-only compatibility option.
+- When interpreting progression, exclude explicitly marked warm-ups from
+  working progression. Do not propagate effort or substitute an unknown value.
+  Treat lower bounds as bounds, not exact values. Compare set-level effort
+  distribution or genuinely comparable sets without inferring objective load,
+  execution, session RPE, Feel, or recovery.
+- In reconciliation, retain the daily's last-only or per-set effort and other
+  same-day activity/comments when remote Weight x Reps has only a last-set
+  observation. Local data has higher precision; omitted remote fields are not
+  conflicts. A no-op requires unchanged verified snapshots; preflight conflicts
+  must stop before writes. If local write succeeds and remote save/read-back
+  fails, report the partial result and inspect remote state before retrying.
 - Exercise-level RIR supplied after a workout applies only to the last series
   unless the user explicitly provides per-series values. Do not infer effort
   for previous series or count physical left/right records as extra series.

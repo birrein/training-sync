@@ -343,6 +343,40 @@ def test_verify_day_accepts_exact_strength_duration_and_distance_blocks():
     assert client.verify_day("2026-06-20", _expected_rows()) is None
 
 
+def test_verify_day_compares_physical_sets_across_equivalent_consolidation():
+    expected_rows = [
+        {"on": "2026-06-20"},
+        {"eid": 10, "erows": [{"w": {"v": 20, "lb": 0}, "r": 5, "s": 2, "type": 0, "rpe": 8.5}]},
+    ]
+    observed = [{
+        "__typename": "JEditorEBlock", "e": 10,
+        "sets": [
+            {"v": 20, "r": 5, "s": 1, "rpe": 8.5, "type": 0},
+            {"v": 20, "r": 5, "s": 1, "rpe": 8.5, "type": 0},
+        ],
+    }]
+    assert _verification_client(observed).verify_day("2026-06-20", expected_rows) is None
+
+
+def test_verify_day_detects_per_set_effort_readback_mismatch():
+    expected_rows = [
+        {"on": "2026-06-20"},
+        {"eid": 10, "erows": [
+            {"w": {"v": 20, "lb": 0}, "r": 5, "s": 1, "type": 0, "rpe": 8},
+            {"w": {"v": 20, "lb": 0}, "r": 5, "s": 1, "type": 0, "rpe": 7},
+        ]},
+    ]
+    observed = [{
+        "__typename": "JEditorEBlock", "e": 10,
+        "sets": [
+            {"v": 20, "r": 5, "s": 1, "rpe": 8, "type": 0},
+            {"v": 20, "r": 5, "s": 1, "rpe": 0, "type": 0},
+        ],
+    }]
+    with pytest.raises(VerificationMismatch):
+        _verification_client(observed).verify_day("2026-06-20", expected_rows)
+
+
 def test_verify_day_accepts_strength_defaults_omitted_by_api():
     expected_rows = [
         {"on": "2026-06-20"},
@@ -507,6 +541,60 @@ def test_remote_day_snapshot_preserves_representable_bodyweight_and_type_zero_st
     assert snapshot.preserved.exercises[0].name == "Barbell Row"
     assert snapshot.preserved.exercises[0].sets[0].weight_kg == 47
     assert snapshot.preserved.exercises[0].sets[0].reps == (8, 8, 8)
+
+
+def test_remote_day_snapshot_preserves_representable_cardio_activities():
+    day = {
+        "baseBW": None,
+        "exercises": [{"e": {"id": 30, "name": "Walking"}}],
+        "did": [{
+            "__typename": "JEditorEBlock",
+            "e": 30,
+            "sets": [{
+                "v": 0, "r": 1, "s": 1, "rpe": 0, "lb": 0,
+                "usebw": 0, "type": 2, "t": 600_000,
+                "d": 12_500_000, "dunit": "km", "c": "Older walk context",
+            }],
+        }],
+    }
+    client = WeightxRepsClient(
+        access_token="token-123",
+        session=FakeSession({"data": {"jeditor": day}}),
+    )
+
+    snapshot = client.remote_day_snapshot("2026-06-20")
+
+    exercise = snapshot.preserved.exercises[0]
+    assert exercise.name == "Walking"
+    assert exercise.sets[0].set_type == 2
+    assert exercise.sets[0].duration_ms == 600_000
+    assert exercise.sets[0].distance == 1.25
+    assert exercise.sets[0].distance_unit == "km"
+    assert exercise.sets[0].comment == "Older walk context"
+    assert snapshot.comparison_evidence is not None
+
+
+def test_remote_day_snapshot_rejects_grouped_cardio_before_replacement():
+    day = {
+        "baseBW": None,
+        "exercises": [{"e": {"id": 30, "name": "Walking"}}],
+        "did": [{
+            "__typename": "JEditorEBlock",
+            "e": 30,
+            "sets": [{
+                "v": 0, "r": 1, "s": 2, "rpe": 0, "lb": 0,
+                "usebw": 0, "type": 1, "t": 600_000,
+                "d": None, "dunit": None, "c": None,
+            }],
+        }],
+    }
+    client = WeightxRepsClient(
+        access_token="token-123",
+        session=FakeSession({"data": {"jeditor": day}}),
+    )
+
+    with pytest.raises(RuntimeError, match="grouped sets.*safely preserved"):
+        client.remote_day_snapshot("2026-06-20")
 
 
 def test_remote_day_snapshot_accepts_strength_defaults_omitted_by_api():

@@ -13,11 +13,14 @@ Currently supports:
 
 ## Canonical activity safety
 
-Garmin is authoritative for verified objective completed activity data. The vault
-keeps subjective context (including RIR, global RPE, Feel, and recovery), while
-Weight x Reps is the structured strength destination. A Fitbod screenshot is
-only an import input: it is not a completed activity until Garmin has accepted
-it and a Garmin read-back verifies the expected workout.
+Garmin is authoritative for verified objective completed activity data. The
+vault keeps subjective context (including set-level RIR, global RPE, Feel, and
+recovery), while Weight x Reps is the structured strength destination. Garmin
+activity summaries do not provide an implemented automated set-import flow:
+record each user-reported RIR in the Obsidian daily strength block and assign it
+to the known effective set. Planning-table ingestion and speculative
+planned-to-executed pairing are not implemented. Fitbod screenshot import is
+retained for legacy compatibility, not a current subjective RIR source.
 
 Targets are always explicit. The existing `training-sync sync DATE` command
 continues to affect only the vault and Weight x Reps; configuring Intervals.icu
@@ -246,30 +249,48 @@ training-sync garmin food-log 2026-09-30 17:50 \
 
 ### 5. Reconciling a Day Across All Services
 
-To fetch every Garmin activity for a date, update its existing Obsidian daily
-note, and replace the corresponding Weight x Reps day with one reconciled
-full-day payload:
+To reconcile every Garmin activity for a date with its existing Obsidian note
+and Weight x Reps day:
 
 ```bash
-training-sync sync YYYY-MM-DD [--yes]
+training-sync sync 2026-07-03
 ```
 
-The daily note must already exist and contain the exact `## 🏃 Training`
-heading; the command never creates the daily note or that heading. It performs
-its complete preflight before writing: it fetches all activities for the date,
-resolves Weight x Reps exercise IDs, and builds both the updated daily and
-remote payload. If either the daily training section or the Weight x Reps day
-already has content, omit `--yes` to stop safely; pass `--yes` as the single
-shared confirmation to replace the daily training section and the complete
-remote day.
+The daily note and exact `## 🏃 Training` heading must already exist. Sync
+preflights the complete note and remote snapshot before writing. If either side
+has content, `--yes` is required as confirmation; without it, the command stops
+without changing either destination.
 
-All Garmin activities are written to the daily in chronological order. For
-Weight x Reps, the reconciled full day preserves body weight and strength from
-both the daily and the remote day, removes previously generated cardio rows,
-and creates one new structured row for each supported Garmin cardio activity.
-Matching local and remote strength is kept once; missing remote strength is
-added to the daily so a fresh-process retry converges. Divergent or remotely
-unrepresentable strength stops preflight before either destination is written.
+Sync preserves existing daily-note bytes, including CRLF line endings, fenced
+text, personal comments, and other sections. It appends only missing
+bodyweight/strength data and Garmin activity entries. An equivalent existing
+Garmin entry is retained with its surrounding human context; ambiguous
+same-title entries fail preflight instead of being guessed or duplicated. A
+repeated sync against unchanged state is a no-op: the note is not rewritten,
+and Weight x Reps is neither saved nor post-save verified again (the snapshot
+is still rechecked before apply).
+
+The Weight x Reps payload retains representable remote-only cardio activities
+and additional activity rows while adding the current Garmin activities. Remote
+cardio that cannot be safely associated or represented fails before writes.
+Strength matching uses resolved exercise identity and ordered physical
+repetitions/load; local set effort and explicit warm-up markers remain locally
+authoritative, while only safely representable exact effort is projected as
+Weight x Reps RPE. Remote RPE seen only on the final set does not replace more
+precise local set data, and remote omission is not a conflict. Projection
+retention/omission reasons are printed to stderr. The JSON result reports
+`daily_noop` and `remote_noop`.
+
+For example, to explicitly replace populated destinations after reviewing the
+preflight outcome:
+
+```bash
+training-sync sync 2026-07-03 --yes
+```
+
+If the daily write succeeds but the remote save/read-back fails, the command
+reports a partial sync and retains the updated daily. Inspect the remote day
+before retrying; uncertain writes are not repeated blindly.
 
 - `type: 1` stores duration-only cardio.
 - `type: 2` stores duration plus distance, including the distance value and
@@ -303,6 +324,8 @@ training-sync garmin workout preview examples/planned-strength.json
 training-sync garmin workout preview examples/planned-cycling.json
 training-sync garmin workout preview examples/planned-running-power.json
 ```
+
+See [Planned Workout JSON Contract](docs/planned-workout-json.md) for the complete `schema_version: 1` field reference, strength/endurance examples, and CLI workflow.
 
 For non-strength plans, preview remains fully offline. A strength preview may
 fetch the public Garmin exercise catalog and cache it locally on first use or
@@ -431,6 +454,20 @@ Preview a day:
 ```bash
 training-sync weightxreps preview 2026-06-19
 ```
+
+The preview keeps its JSON rows on stdout and writes per-physical-set effort
+accounting to stderr. The canonical [Weight x Reps format guide](.agents/skills/garmin-obsidian-training-log/references/weightxreps-format.md)
+describes the daily-block grammar and capture workflow. In brief, `@0 rir` is
+zero (not missing), exact RIR uses integer values 0–999, and `@4+ rir` is a
+lower bound; decimal RIR is invalid. Explicit `@warmup` has no effort and is
+not inferred from a light load. Historical decimal RPE remains readable.
+Exact RIR converts to WxR RPE (`10 - RIR`) only when the result is exactly in
+the provider's 1–10 half-step range. Missing, lower-bound, nonrepresentable,
+warm-up, and historical consolidated row-scoped RPE are never assigned to a
+physical set. Effort-bearing rows remain single sets; ordered unmarked
+equivalent sets may be consolidated. Push uses the same projection, reports
+the same accounting on stderr, and verifies normalized read-back including set
+order, multiplicity, and per-set RPE.
 
 Push a day, replacing existing Weight x Reps content only when confirmed:
 
