@@ -15,6 +15,7 @@ Use this skill only for this personal flow. It assumes Garmin Connect, the local
 
 ## Defaults
 
+- Before creating or updating any note in the configured Obsidian vault, including daily notes, read and follow `AGENTS.md` at the vault root, including its `created:` and `updated:` frontmatter rules.
 - Default completed-workout flow: **Garmin → Obsidian daily → Weight x Reps**. A request to register a completed workout with this skill includes saving and verifying Weight x Reps; do not stop at a formatted block or preview, or ask again merely to perform this default step.
 - Respect an explicit narrower request (for example, vault only, Garmin only, read-only, or preview only). Advice and planned workouts do not authorize completed-activity synchronization.
 
