@@ -114,6 +114,7 @@ class _StrengthUnit:
     following_rest: dict[str, Any]
     exercise_index: int
     can_group: bool
+    shared_rest_description: str = ""
 
 
 _SPORT_TYPES: dict[str, dict[str, Any]] = {
@@ -428,7 +429,10 @@ def project_planned_workout(
         ],
         "description": description,
     }
-    layout = decode_workout_steps(payload).repeat_groups
+    decoded = decode_workout_steps(payload)
+    if workout.sport == "strength_training":
+        steps = tuple(_reorder_steps(list(decoded.steps)))
+    layout = decoded.repeat_groups
     return GarminWorkoutProjection(
         payload=payload,
         steps=steps,
@@ -516,9 +520,10 @@ def _append_strength_exercise(
                     both_sides=both_sides,
                 )
             )
+        is_between_sets = set_index + 1 < len(exercise.sets)
         rest = (
             exercise.rest_between_sets
-            if set_index + 1 < len(exercise.sets)
+            if is_between_sets
             else exercise.rest_after_exercise
         )
         if rest is None:
@@ -532,7 +537,8 @@ def _append_strength_exercise(
             description=_rest_description(
                 rest,
                 exercise.name,
-                next_name=next_name,
+                next_name=None if is_between_sets else next_name,
+                between_sets=is_between_sets,
             ),
         )
         target.extend(active_steps)
@@ -544,6 +550,11 @@ def _append_strength_exercise(
                 exercise_index=exercise_index,
                 can_group=(
                     not separate_sides and planned_set.termination.until == "reps"
+                ),
+                shared_rest_description=_rest_description(
+                    rest,
+                    exercise.name,
+                    next_name=None,
                 ),
             )
         )
@@ -608,7 +619,7 @@ def _compact_strength_units(units: list[_StrengthUnit]) -> list[dict[str, Any]]:
         if end - index >= 2:
             group_index += 1
             skip_last_rest = (
-                _semantic_step_signature(units[end - 1].following_rest) != signature[2]
+                _rest_execution_signature(units[end - 1].following_rest) != signature[2]
             )
             result.append(
                 _repeat_group(
@@ -638,7 +649,7 @@ def _strength_unit_signature(unit: _StrengthUnit) -> tuple[int, str, str]:
     return (
         unit.exercise_index,
         _semantic_step_signature(unit.active_steps[0]),
-        _semantic_step_signature(unit.following_rest),
+        _rest_execution_signature(unit.following_rest),
     )
 
 
@@ -647,6 +658,15 @@ def _semantic_step_signature(step: Mapping[str, Any]) -> str:
         key: value
         for key, value in step.items()
         if key not in {"stepOrder", "childStepId"}
+    }
+    return json.dumps(semantic, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _rest_execution_signature(step: Mapping[str, Any]) -> str:
+    semantic = {
+        key: value
+        for key, value in step.items()
+        if key not in {"stepOrder", "childStepId", "description"}
     }
     return json.dumps(semantic, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
@@ -663,6 +683,12 @@ def _repeat_group(
     child_id = group_index * 2 - 1
     active = deepcopy(first.active_steps[0])
     rest = deepcopy(first.following_rest)
+    if (
+        not skip_last_rest
+        and first.following_rest.get("description")
+        != units[-1].following_rest.get("description")
+    ):
+        rest["description"] = first.shared_rest_description
     active["childStepId"] = child_id
     rest["childStepId"] = child_id + 1
     iterations = len(units)
@@ -1137,11 +1163,14 @@ def _rest_description(
     exercise_name: str,
     *,
     next_name: str | None,
+    between_sets: bool = False,
 ) -> str:
     if termination.until == "time":
         duration = f"{_format_number(termination.value)} seconds"
     else:
         duration = "manual lap"
+    if between_sets:
+        return f"Rest {duration} between sets of {exercise_name}"
     if next_name is not None:
         return f"Rest {duration} before {next_name}"
     return f"Rest {duration} after {exercise_name}"
